@@ -144,18 +144,21 @@ The Excel filename uses `Pengajuan (tujuan) - (nama) (DDMMYYYY).xlsx`, for examp
 `Pengajuan Reimbursement - Reyval Danendra 06112026.xlsx`.
 
 After creation, DocuFill opens a review step with the Excel fields, item rows,
-and photo previews. Continue to the email step without downloading first; use
-the adjacent **Unduh folder** action when you want the ZIP. Choose saved
-recipients, an optional email template, a subject, and an editable message.
+and photo previews. Continue to the email step to choose saved recipients, an
+optional email template, a subject, and an editable message.
 Editing a generated folder also lets you append multiple photos, within the
 same per-folder upload limits.
+The dashboard also shows the latest generated documents and a ranking of the
+most-used templates.
 Email templates are separate from Excel document templates. The
 `{document_name}` subject token fills with the generated pengajuan name, such as
 `Pengajuan Reimbursement - Reyval Danendra 06112026`. Manage recipient addresses
 and email templates from the **Templates Email** tab in **Templates**.
-**Buka Gmail** opens a compose draft in the currently signed-in Google account
-with the selected recipients, subject, and message; attach the downloaded ZIP
-manually before sending. This flow does not store or request email credentials.
+**Unduh ZIP & buka Gmail** opens a compose draft in the currently signed-in
+Google account with the selected recipients, subject, and message while
+starting the ZIP download. Attach the ZIP from Downloads manually
+before sending; browsers do not let DocuFill add attachments directly to Gmail.
+This flow does not store or request email credentials.
 
 DocuFill currently has no user sign-in. Docker Compose binds to `127.0.0.1` by
 default; set `APP_BIND_ADDRESS` only if you intentionally need network access

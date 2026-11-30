@@ -3,8 +3,9 @@ import axios from 'axios'
 import {
   ArrowUpRight,
   CalendarDays,
-  CircleDollarSign,
+  ChevronDown,
   Download,
+  FilePlus,
   FileText,
   Files,
   FolderKanban,
@@ -491,12 +492,22 @@ function App() {
       {
         label: 'Dokumen terbaru',
         value: dashboard.latest_documents?.length || 0,
-        icon: CircleDollarSign,
+        icon: FilePlus,
         accent: 'bg-emerald-50 text-emerald-700',
       },
     ],
     [dashboard],
   )
+  const popularTemplates = useMemo(() => {
+    const counts = documents.reduce((result, document) => {
+      const name = document.template_name || 'Template tidak diketahui'
+      result[name] = (result[name] || 0) + 1
+      return result
+    }, {})
+    return Object.entries(counts)
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      .slice(0, 5)
+  }, [documents])
 
   const navigate = (item) => {
     setActiveSection(item.target)
@@ -1161,10 +1172,18 @@ function App() {
       setFolderWorkflowError('Isi email terlalu panjang untuk dibuka di Gmail. Persingkat pesannya.')
       return
     }
+
     window.open(gmailUrl.toString(), '_blank', 'noopener,noreferrer')
+    const downloadLink = document.createElement('a')
+    downloadLink.href = `${API_URL}/documents/${folderPreview.id}/download-folder`
+    downloadLink.download = `${folderPreview.folder_name}.zip`
+    downloadLink.rel = 'noopener'
+    document.body.append(downloadLink)
+    downloadLink.click()
+    downloadLink.remove()
     setDialog(null)
     setNotice(
-      `Draft email untuk "${folderPreview.folder_name}" dibuka, tetapi belum terkirim. Lampirkan ZIP lalu tekan Kirim di Gmail.`,
+      `ZIP "${folderPreview.folder_name}.zip" mulai diunduh dan draft Gmail dibuka. Lampirkan ZIP dari folder Downloads sebelum mengirim.`,
     )
   }
 
@@ -1382,7 +1401,7 @@ function App() {
                     <button
                       type="button"
                       onClick={() => openNewDocument(null, 'document')}
-                      className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white/90 px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-300"
+                      className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-sky-600/20 hover:bg-sky-700"
                     >
                       <FileText size={16} />
                       Buat dokumen
@@ -1480,6 +1499,96 @@ function App() {
                     <p className="mt-3 text-3xl font-bold text-slate-900">{value}</p>
                   </div>
                 ))}
+              </section>
+              <section className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+                <div className="card">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium uppercase tracking-[0.16em] text-slate-500">
+                        Aktivitas
+                      </p>
+                      <h3 className="text-xl font-semibold text-slate-900">
+                        Riwayat dokumen terbaru
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(navigation.find((item) => item.target === 'all-documents'))}
+                      className="shrink-0 text-sm font-medium text-brand-700 hover:underline"
+                    >
+                      Lihat semua
+                    </button>
+                  </div>
+                  {dashboard.latest_documents?.length ? (
+                    <ul className="divide-y divide-slate-100">
+                      {dashboard.latest_documents.map((item) => (
+                        <li key={item.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+                          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+                            <FileText size={17} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-slate-800">{item.name}</p>
+                            <p className="mt-1 text-xs text-slate-500">
+                              {item.template_name || item.category || 'Dokumen'} · {formatDate(item.created_at)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => downloadDocument(item)}
+                            aria-label={`Unduh ${item.name}`}
+                            className="shrink-0 rounded-lg p-2 text-brand-700 hover:bg-brand-50"
+                          >
+                            <Download size={16} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="py-5 text-sm text-slate-500">
+                      Riwayat dokumen yang dibuat akan muncul di sini.
+                    </p>
+                  )}
+                </div>
+
+                <div className="card">
+                  <div className="mb-4">
+                    <p className="text-sm font-medium uppercase tracking-[0.16em] text-slate-500">
+                      Statistik
+                    </p>
+                    <h3 className="text-xl font-semibold text-slate-900">
+                      Template paling sering digunakan
+                    </h3>
+                  </div>
+                  {popularTemplates.length ? (
+                    <ol className="space-y-4">
+                      {popularTemplates.map(([name, count], index) => {
+                        const maximum = popularTemplates[0][1]
+                        return (
+                          <li key={name}>
+                            <div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
+                              <span className="truncate font-medium text-slate-700">
+                                {index + 1}. {name}
+                              </span>
+                              <span className="shrink-0 text-slate-500">
+                                {count} dokumen
+                              </span>
+                            </div>
+                            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-brand-500"
+                                style={{ width: `${Math.max(8, (count / maximum) * 100)}%` }}
+                              />
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  ) : (
+                    <p className="py-5 text-sm text-slate-500">
+                      Statistik penggunaan template akan muncul setelah dokumen dibuat.
+                    </p>
+                  )}
+                </div>
               </section>
             </section>
           ) : activeSection === 'templates' ? (
@@ -1870,24 +1979,31 @@ function App() {
                     Ganti kategori
                   </button>
                 </div>
-                <select
-                  id="document-template-select"
-                  value={formTemplateId}
-                  required
-                  onChange={(event) => {
-                    const template = categoryTemplates.find(
-                      (item) => String(item.id) === event.target.value,
-                    )
-                    if (template) openNewDocument(template)
-                  }}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                >
-                  {categoryTemplates.map((template) => (
-                    <option key={template.id} value={template.id}>
-                      {template.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative mt-1">
+                  <select
+                    id="document-template-select"
+                    value={formTemplateId}
+                    required
+                    onChange={(event) => {
+                      const template = categoryTemplates.find(
+                        (item) => String(item.id) === event.target.value,
+                      )
+                      if (template) openNewDocument(template)
+                    }}
+                    className="w-full appearance-none rounded-lg border border-slate-300 bg-white py-2 pl-3 pr-10"
+                  >
+                    {categoryTemplates.map((template) => (
+                      <option key={template.id} value={template.id}>
+                        {template.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    size={16}
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-500"
+                  />
+                </div>
               </div>
             ) : (
               <p className="text-sm text-slate-600">
@@ -1928,24 +2044,56 @@ function App() {
                     ))}
                   </div>
                 )}
-                <label className="block text-sm font-medium text-slate-700">
-                  Tambah foto dokumentasi / realisasi
-                  <input
-                    type="file"
-                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                    multiple
-                    onChange={(event) => {
-                      appendEvidencePhotos(Array.from(event.target.files || []))
-                      event.target.value = ''
-                    }}
-                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                  />
-                  <span className="mt-1 block text-xs font-normal text-slate-500">
-                    {evidencePhotos.length
-                      ? `${evidencePhotos.length} foto baru dipilih`
-                      : 'Maksimal 8 MB per foto dan total 30 MB untuk seluruh foto folder.'}
-                  </span>
-                </label>
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-slate-700">
+                    Foto baru dokumentasi / realisasi
+                  </p>
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700">
+                    <Plus size={15} />
+                    Tambah foto
+                    <input
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                      multiple
+                      onChange={(event) => {
+                        appendEvidencePhotos(Array.from(event.target.files || []))
+                        event.target.value = ''
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                  {evidencePhotos.length ? (
+                    <ul className="space-y-1">
+                      {evidencePhotos.map((photo, index) => (
+                        <li
+                          key={`${photo.name}:${photo.lastModified}:${index}`}
+                          className="flex items-center justify-between gap-2 text-xs text-slate-600"
+                        >
+                          <span className="truncate">{photo.name}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEvidencePhotos((current) =>
+                                current.filter((_, photoIndex) => photoIndex !== index),
+                              )
+                            }
+                            aria-label={`Hapus foto ${photo.name}`}
+                            className="shrink-0 text-red-700"
+                          >
+                            Hapus
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      Foto yang ditambahkan akan tercantum di sini.
+                    </p>
+                  )}
+                  <p className="text-xs text-slate-500">
+                    Maksimal 10 foto per folder, 8 MB per foto dan total 30 MB.
+                  </p>
+                </div>
               </section>
             )}
             {documentMode === 'create' && (
@@ -2446,10 +2594,10 @@ function App() {
           ) : (
             <form onSubmit={openFolderEmailDraft} className="space-y-4">
               <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
-                ZIP <strong>{folderPreview.folder_name}.zip</strong> belum tentu sudah diunduh.
-                Unduh ZIP, lalu buka Gmail menggunakan akun Google yang aktif. Penerima, subjek,
-                dan isi akan diisi; lampirkan
-                ZIP secara manual sebelum mengirim.
+                Saat membuka Gmail, ZIP <strong>{folderPreview.folder_name}.zip</strong> juga akan
+                mulai diunduh. Lampirkan ZIP dari folder Downloads secara manual karena browser
+                tidak mengizinkan aplikasi menambahkan lampiran langsung ke Gmail. Penerima,
+                subjek, dan isi email akan disiapkan untuk akun Google yang sedang aktif.
               </p>
               {folderWorkflowError && (
                 <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
@@ -2554,7 +2702,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                   >
                     <Send size={15} />
-                    Buka Gmail
+                    Unduh ZIP & buka Gmail
                   </button>
                   <button
                     type="button"
