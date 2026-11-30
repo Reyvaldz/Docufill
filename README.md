@@ -115,7 +115,9 @@ their header is blank. Use **Tambah item** to add rows, up to the number of
 blank rows before the template total row.
 If a template column has an Excel list validation, its form field becomes a
 dropdown populated from that template's list (including lists stored in named
-ranges or another sheet).
+ranges or another sheet). In **Edit form template**, dropdown options can also
+be copied from a field in another Excel template or another field in the same
+template.
 
 If a needed field such as an application date is not detected, open **Templates**
 and choose **Edit form template**. First compare the form preview with the Excel
@@ -131,13 +133,14 @@ Generated Excel documents can be reopened with **Edit** or started as a
 pre-filled **Copy** from either document list. Editing updates the existing
 generated file; copying creates a separate document and file.
 
-When creating a new Excel document in the browser, enter a folder name and
-optionally select JPG, PNG, or WebP documentation/realization photos. DocuFill
-stores the folder and its files in the application's `DATA_DIR`; it does not
-request access to a folder on the user's device. Each folder can be downloaded
-from **Documents** as a ZIP containing the Excel file and selected photos.
-Uploads allow up to 10 photos, 8 MB each and 30 MB total. The Excel filename
-uses `Pengajuan (tujuan) - (nama) (DDMMYYYY).xlsx`, for example
+When creating an Excel output, choose **Buat dokumen** to generate just the
+workbook, or **Buat folder** to store it with optional JPG, PNG, or WebP
+documentation/realization photos. Folder photos can be added in multiple
+selections. DocuFill stores the folder and its files in the application's
+`DATA_DIR`; it does not request access to a folder on the user's device. Each
+folder can be downloaded from **Documents** as a ZIP containing the Excel file
+and selected photos. Uploads allow up to 10 photos, 8 MB each and 30 MB total.
+The Excel filename uses `Pengajuan (tujuan) - (nama) (DDMMYYYY).xlsx`, for example
 `Pengajuan Reimbursement - Reyval Danendra 06112026.xlsx`.
 
 After creation, DocuFill opens a review step with the Excel fields, item rows,
@@ -150,9 +153,9 @@ Email templates are separate from Excel document templates. The
 `{document_name}` subject token fills with the generated pengajuan name, such as
 `Pengajuan Reimbursement - Reyval Danendra 06112026`. Manage recipient addresses
 and email templates from the **Templates Email** tab in **Templates**.
-**Buka aplikasi email** opens the user's configured mail app with the selected
-recipients, subject, and message; attach the downloaded ZIP manually before
-sending. This flow does not store or request email credentials.
+**Buka Gmail** opens a compose draft in the currently signed-in Google account
+with the selected recipients, subject, and message; attach the downloaded ZIP
+manually before sending. This flow does not store or request email credentials.
 
 DocuFill currently has no user sign-in. Docker Compose binds to `127.0.0.1` by
 default; set `APP_BIND_ADDRESS` only if you intentionally need network access

@@ -128,8 +128,55 @@ function getWallpaperTextColor(image) {
   return luminance / (pixels.length / 4) < 145 ? '#f8fafc' : '#0f172a'
 }
 
-function FieldOptionsEditor({ label, options, onChange }) {
+function FieldOptionsEditor({
+  label,
+  options,
+  onChange,
+  templates = [],
+  currentTemplateId,
+  currentTemplateOptions = {},
+}) {
   const fieldOptions = options ?? []
+  const [sourceTemplateId, setSourceTemplateId] = useState('')
+  const [sourceAnalysis, setSourceAnalysis] = useState(null)
+  const [selectedSourceKey, setSelectedSourceKey] = useState('')
+  const [sourceError, setSourceError] = useState('')
+  const [loadingSource, setLoadingSource] = useState(false)
+  const sourceFields = [
+    ...(sourceAnalysis?.fields || []),
+    ...(sourceAnalysis?.custom_fields || []),
+    ...(sourceAnalysis?.headers || []),
+  ].map((field) => ({
+    key: field.key,
+    label: field.label,
+    options:
+      String(sourceTemplateId) === String(currentTemplateId)
+        ? currentTemplateOptions[field.key] ??
+          sourceAnalysis?.field_options?.[field.key] ??
+          field.options ??
+          []
+        : sourceAnalysis?.field_options?.[field.key] ?? field.options ?? [],
+  }))
+  const copyableSourceFields = sourceFields.filter((field) => field.options.length)
+
+  const loadSourceTemplate = async (templateId) => {
+    setSourceTemplateId(templateId)
+    setSourceAnalysis(null)
+    setSelectedSourceKey('')
+    setSourceError('')
+    if (!templateId) return
+
+    setLoadingSource(true)
+    try {
+      const { data } = await axios.get(`${API_URL}/templates/${templateId}/analysis`)
+      setSourceAnalysis(data)
+    } catch (error) {
+      console.error('Unable to load source template options', error)
+      setSourceError(error.response?.data?.detail || 'Opsi template sumber tidak dapat dimuat.')
+    } finally {
+      setLoadingSource(false)
+    }
+  }
 
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
@@ -173,6 +220,61 @@ function FieldOptionsEditor({ label, options, onChange }) {
         <Plus size={14} />
         Tambah opsi
       </button>
+      {templates.length > 0 && (
+        <div className="space-y-2 border-t border-slate-200 pt-3">
+          <label className="block text-xs font-medium text-slate-700">
+            Salin opsi dari template atau field lain
+            <select
+              value={sourceTemplateId}
+              onChange={(event) => loadSourceTemplate(event.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">Pilih template sumber</option>
+              {templates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.name}
+                  {String(template.id) === String(currentTemplateId) ? ' (template ini)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          {loadingSource && <p className="text-xs text-slate-500">Memuat opsi template…</p>}
+          {sourceError && <p role="alert" className="text-xs text-red-700">{sourceError}</p>}
+          {copyableSourceFields.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={selectedSourceKey}
+                onChange={(event) => setSelectedSourceKey(event.target.value)}
+                aria-label="Pilih field sumber opsi"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">Pilih field sumber</option>
+                {copyableSourceFields.map((field) => (
+                  <option key={field.key} value={field.key}>
+                    {field.label} ({field.options.length} opsi)
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!selectedSourceKey}
+                onClick={() => {
+                  const source = copyableSourceFields.find(
+                    (field) => field.key === selectedSourceKey,
+                  )
+                  if (source) onChange([...source.options])
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium disabled:opacity-50"
+              >
+                Gunakan opsi
+              </button>
+            </div>
+          )}
+          {sourceAnalysis && !copyableSourceFields.length && !loadingSource && (
+            <p className="text-xs text-slate-500">Template ini belum memiliki field dropdown.</p>
+          )}
+        </div>
+      )}
       <p className="text-xs text-slate-500">
         {fieldOptions.length
           ? 'Pilihan ini muncul sebagai dropdown. Baris kosong tidak disimpan.'
@@ -204,6 +306,7 @@ function App() {
   const [openingDocumentId, setOpeningDocumentId] = useState(null)
   const [formTemplateId, setFormTemplateId] = useState('')
   const [documentMode, setDocumentMode] = useState('create')
+  const [creationType, setCreationType] = useState('folder')
   const [editingDocumentId, setEditingDocumentId] = useState(null)
   const [documentName, setDocumentName] = useState('')
   const [purpose, setPurpose] = useState('')
@@ -502,12 +605,13 @@ function App() {
       ? '0 1px 4px rgba(0, 0, 0, 0.75)'
       : '0 1px 4px rgba(255, 255, 255, 0.85)'
 
-  const openNewDocument = (template) => {
+  const openNewDocument = (template, nextCreationType = creationType) => {
     if (!template) {
       if (!categories.length) {
         setNotice('Kategori belum tersedia. Tambahkan kategori sebelum membuat template dokumen.')
         return
       }
+      setCreationType(nextCreationType)
       setSelectedCategoryId('')
       setReturnToTemplatePicker(false)
       setDialog('choose-document-category')
@@ -515,6 +619,7 @@ function App() {
     }
 
     setSelectedCategoryId(String(template.category_id))
+    setCreationType(nextCreationType)
     setReturnToTemplatePicker(false)
     setFormTemplateId(String(template.id))
     setDocumentMode('create')
@@ -674,7 +779,10 @@ function App() {
 
     let submissionData
     let outputName = documentName
-    if (['create', 'edit'].includes(documentMode) && evidencePhotos.length) {
+    if (
+      (documentMode === 'edit' && editingFolderName) ||
+      (documentMode === 'create' && creationType === 'folder')
+    ) {
       const currentPhotoCount =
         documentMode === 'edit' ? editingFolderPhotos.length : 0
       const currentPhotoBytes =
@@ -696,20 +804,21 @@ function App() {
       }
     }
 
+    const isFolderCreation = documentMode === 'create' && creationType === 'folder'
     if (documentMode === 'create') {
       const trimmedFolderName = folderName.trim()
-      if (!trimmedFolderName) {
+      if (isFolderCreation && !trimmedFolderName) {
         setNotice('Isi nama folder dokumen terlebih dahulu.')
         return
       }
-      if (
+      if (isFolderCreation && (
         trimmedFolderName.length > 120 ||
         /[/\\<>:"|?*]/.test(trimmedFolderName) ||
         Array.from(trimmedFolderName).some((character) => character.charCodeAt(0) < 32) ||
         /[. ]$/.test(trimmedFolderName) ||
         /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(trimmedFolderName) ||
         ['.', '..'].includes(trimmedFolderName)
-      ) {
+      )) {
         setNotice('Nama folder berisi karakter yang tidak diizinkan.')
         return
       }
@@ -794,17 +903,21 @@ function App() {
           payload,
         )
       } else {
-        const formData = new FormData()
-        formData.append('payload', JSON.stringify(payload))
-        formData.append('folder_name', folderName.trim())
-        evidencePhotos.forEach((photo) => formData.append('photos', photo))
-        generatedDocument = await axios.post(
-          `${API_URL}/documents/generate-folder`,
-          formData,
-        )
+        if (isFolderCreation) {
+          const formData = new FormData()
+          formData.append('payload', JSON.stringify(payload))
+          formData.append('folder_name', folderName.trim())
+          evidencePhotos.forEach((photo) => formData.append('photos', photo))
+          generatedDocument = await axios.post(
+            `${API_URL}/documents/generate-folder`,
+            formData,
+          )
+        } else {
+          generatedDocument = await axios.post(`${API_URL}/documents/generate`, payload)
+        }
       }
       await refreshData()
-      if (documentMode === 'create') {
+      if (isFolderCreation) {
         const { data: preview } = await axios.get(
           `${API_URL}/documents/${generatedDocument.data.id}/folder-preview`,
         )
@@ -817,6 +930,9 @@ function App() {
         setEmailBody('')
         setDialog('folder-workflow')
         setNotice(`Folder "${preview.folder_name}" dibuat. Periksa Excel dan foto sebelum melanjutkan.`)
+      } else if (documentMode === 'create') {
+        setDialog(null)
+        setNotice('Dokumen berhasil dibuat tanpa folder.')
       } else {
         setDialog(null)
         setNotice(
@@ -866,6 +982,21 @@ function App() {
     setItemRows((currentRows) =>
       currentRows.map((row, index) => (index === rowIndex ? { ...row, [key]: value } : row)),
     )
+  }
+
+  const appendEvidencePhotos = (files) => {
+    setEvidencePhotos((current) => {
+      const selected = new Set(
+        current.map((photo) => `${photo.name}:${photo.size}:${photo.lastModified}`),
+      )
+      const additions = files.filter((photo) => {
+        const key = `${photo.name}:${photo.size}:${photo.lastModified}`
+        if (selected.has(key)) return false
+        selected.add(key)
+        return true
+      })
+      return [...current, ...additions]
+    })
   }
 
   const openStoredDocument = async (item, mode) => {
@@ -1019,15 +1150,18 @@ function App() {
       setFolderWorkflowError('Pilih setidaknya satu alamat email penerima.')
       return
     }
-    const recipient = selectedEmailRecipients.map((email) => encodeURIComponent(email)).join(',')
-    const mailtoUrl =
-      `mailto:${recipient}?subject=${encodeURIComponent(emailSubject.trim())}` +
-      `&body=${encodeURIComponent(emailBody.trim())}`
-    if (mailtoUrl.length > 8000) {
-      setFolderWorkflowError('Isi email terlalu panjang untuk dibuka di aplikasi email. Persingkat pesannya.')
+    const recipient = selectedEmailRecipients.join(',')
+    const gmailUrl = new URL('https://mail.google.com/mail/')
+    gmailUrl.searchParams.set('view', 'cm')
+    gmailUrl.searchParams.set('fs', '1')
+    gmailUrl.searchParams.set('to', recipient)
+    gmailUrl.searchParams.set('su', emailSubject.trim())
+    gmailUrl.searchParams.set('body', emailBody.trim())
+    if (gmailUrl.toString().length > 8000) {
+      setFolderWorkflowError('Isi email terlalu panjang untuk dibuka di Gmail. Persingkat pesannya.')
       return
     }
-    window.location.href = mailtoUrl
+    window.open(gmailUrl.toString(), '_blank', 'noopener,noreferrer')
     setDialog(null)
     setNotice(
       `Draft email untuk "${folderPreview.folder_name}" dibuka, tetapi belum terkirim. Lampirkan ZIP lalu tekan Kirim di Gmail.`,
@@ -1244,14 +1378,24 @@ function App() {
                   </button>
                 )}
                 {activeSection === 'documents' && (
-                  <button
-                    type="button"
-                    onClick={() => openNewDocument()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
-                  >
-                    <Plus size={16} />
-                    Buat folder
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openNewDocument(null, 'document')}
+                      className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white/90 px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-300"
+                    >
+                      <FileText size={16} />
+                      Buat dokumen
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openNewDocument(null, 'folder')}
+                      className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
+                    >
+                      <FolderKanban size={16} />
+                      Buat folder
+                    </button>
+                  </>
                 )}
                 {activeSection === 'templates' && (
                   <button
@@ -1386,7 +1530,7 @@ function App() {
                           {template.file_name?.toLowerCase().endsWith('.xlsx') ? (
                             <button
                               type="button"
-                              onClick={() => openNewDocument(template)}
+                              onClick={() => openNewDocument(template, 'document')}
                               className="font-medium text-brand-700"
                             >
                               Use
@@ -1701,7 +1845,9 @@ function App() {
               ? 'Edit dokumen'
               : documentMode === 'copy'
                 ? 'Salin dokumen'
-                : 'Isi dokumen dari template'
+                : creationType === 'folder'
+                  ? 'Buat folder dari template'
+                  : 'Buat dokumen dari template'
           }
           onClose={() => setDialog(null)}
           wide
@@ -1788,9 +1934,10 @@ function App() {
                     type="file"
                     accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                     multiple
-                    onChange={(event) =>
-                      setEvidencePhotos(Array.from(event.target.files || []))
-                    }
+                    onChange={(event) => {
+                      appendEvidencePhotos(Array.from(event.target.files || []))
+                      event.target.value = ''
+                    }}
                     className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                   />
                   <span className="mt-1 block text-xs font-normal text-slate-500">
@@ -1804,10 +1951,13 @@ function App() {
             {documentMode === 'create' && (
               <section className="space-y-4 rounded-xl border border-brand-200 bg-brand-50/50 p-4">
                 <div>
-                  <h3 className="font-semibold text-slate-900">Folder dokumen</h3>
+                  <h3 className="font-semibold text-slate-900">
+                    {creationType === 'folder' ? 'Folder dokumen' : 'Dokumen'}
+                  </h3>
                   <p className="mt-1 text-xs text-slate-600">
-                    Folder disimpan di DocuFill, bukan di perangkat ini. Setelah dibuat, unduh
-                    sebagai ZIP berisi file Excel dan foto dokumentasi.
+                    {creationType === 'folder'
+                      ? 'Folder disimpan di DocuFill. Setelah dibuat, unduh sebagai ZIP berisi file Excel dan foto dokumentasi.'
+                      : 'Dokumen akan dibuat tanpa folder dan dapat diunduh dari daftar dokumen.'}
                   </p>
                 </div>
                 {Object.entries({
@@ -1831,41 +1981,79 @@ function App() {
                       />
                     </label>
                   ))}
-                <label className="block text-sm font-medium text-slate-700">
-                  Nama folder
-                  <input
-                    required
-                    maxLength={120}
-                    value={folderName}
-                    onChange={(event) => setFolderName(event.target.value)}
-                    placeholder="Contoh: Pengajuan Reyval November"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                  />
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  Foto dokumentasi / realisasi (opsional)
-                  <input
-                    type="file"
-                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                    multiple
-                    onChange={(event) =>
-                      setEvidencePhotos(Array.from(event.target.files || []))
-                    }
-                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                  />
-                  <span className="mt-1 block text-xs font-normal text-slate-500">
-                    {evidencePhotos.length
-                      ? `${evidencePhotos.length} foto dipilih`
-                      : 'Maksimal 10 foto, 8 MB per foto dan total 30 MB. Foto tersimpan di DocuFill.'}
-                  </span>
-                </label>
-                <p className="rounded-lg bg-white px-3 py-2 text-sm text-slate-700">
-                  Nama Excel: <strong>{buildSubmissionName({
-                    purpose: getCurrentSubmissionValue('purpose'),
-                    applicantName: getCurrentSubmissionValue('applicantName'),
-                    applicationDate: getCurrentSubmissionValue('applicationDate'),
-                  })}.xlsx</strong>
-                </p>
+                {creationType === 'folder' && (
+                  <>
+                    <label className="block text-sm font-medium text-slate-700">
+                      Nama folder
+                      <input
+                        required
+                        maxLength={120}
+                        value={folderName}
+                        onChange={(event) => setFolderName(event.target.value)}
+                        placeholder="Contoh: Pengajuan Reyval November"
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                      />
+                    </label>
+                    <section className="space-y-2">
+                      <p className="text-sm font-medium text-slate-700">
+                        Foto dokumentasi / realisasi (opsional)
+                      </p>
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700">
+                        <Plus size={15} />
+                        Tambah foto
+                        <input
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                          multiple
+                          onChange={(event) => {
+                            appendEvidencePhotos(Array.from(event.target.files || []))
+                            event.target.value = ''
+                          }}
+                          className="sr-only"
+                        />
+                      </label>
+                      {evidencePhotos.length > 0 ? (
+                        <ul className="space-y-1">
+                          {evidencePhotos.map((photo, index) => (
+                            <li
+                              key={`${photo.name}:${photo.lastModified}:${index}`}
+                              className="flex items-center justify-between gap-2 text-xs text-slate-600"
+                            >
+                              <span className="truncate">{photo.name}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEvidencePhotos((current) =>
+                                    current.filter((_, photoIndex) => photoIndex !== index),
+                                  )
+                                }
+                                aria-label={`Hapus foto ${photo.name}`}
+                                className="shrink-0 text-red-700"
+                              >
+                                Hapus
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-slate-500">
+                          Maksimal 10 foto, 8 MB per foto dan total 30 MB. Foto tersimpan di DocuFill.
+                        </p>
+                      )}
+                    </section>
+                    <p className="rounded-lg bg-white px-3 py-2 text-sm text-slate-700">
+                      Nama Excel:{' '}
+                      <strong>
+                        {buildSubmissionName({
+                          purpose: getCurrentSubmissionValue('purpose'),
+                          applicantName: getCurrentSubmissionValue('applicantName'),
+                          applicationDate: getCurrentSubmissionValue('applicationDate'),
+                        })}
+                        .xlsx
+                      </strong>
+                    </p>
+                  </>
+                )}
               </section>
             )}
             {analysisError && <p role="alert" className="text-sm text-red-700">{analysisError}</p>}
@@ -2016,23 +2204,7 @@ function App() {
                   </section>
                 )}
                 <section className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-semibold text-slate-900">Rincian item</h3>
-                    <button
-                      type="button"
-                      disabled={
-                        templateAnalysis.max_items != null &&
-                        itemRows.length >= templateAnalysis.max_items
-                      }
-                      onClick={() =>
-                        setItemRows((current) => [...current, {}])
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Plus size={15} />
-                      Tambah item
-                    </button>
-                  </div>
+                  <h3 className="font-semibold text-slate-900">Rincian item</h3>
                   {templateAnalysis.max_items != null && (
                     <p className="text-xs text-slate-500">
                       Maksimal {templateAnalysis.max_items} baris sesuai ruang pada template.
@@ -2051,68 +2223,81 @@ function App() {
                     </p>
                   )}
                   {itemRows.map((item, rowIndex) => (
-                    <div
-                      key={rowIndex}
-                      className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm font-medium text-slate-700">Item {rowIndex + 1}</p>
-                        {itemRows.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setItemRows((current) =>
-                                current.filter((_, index) => index !== rowIndex),
-                              )
-                            }
-                            className="text-xs font-medium text-red-700"
-                          >
-                            Hapus item
-                          </button>
-                        )}
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                        {templateAnalysis.headers
-                          .filter((header) => header.editable)
-                          .map((header) => (
-                            <label
-                              key={header.key}
-                              className="block text-sm font-medium text-slate-700"
+                    <div key={rowIndex} className="space-y-2">
+                      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm font-medium text-slate-700">Item {rowIndex + 1}</p>
+                          {itemRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setItemRows((current) =>
+                                  current.filter((_, index) => index !== rowIndex),
+                                )
+                              }
+                              className="text-xs font-medium text-red-700"
                             >
-                              {header.label}
-                              {header.options?.length ? (
-                                <select
-                                  value={item[header.key] || ''}
-                                  onChange={(event) =>
-                                    updateItemValue(rowIndex, header.key, event.target.value)
-                                  }
-                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                                >
-                                  <option value="">Pilih {header.label}</option>
-                                  {item[header.key] &&
-                                    !header.options.includes(item[header.key]) && (
-                                      <option value={item[header.key]}>{item[header.key]}</option>
-                                    )}
-                                  {header.options.map((option) => (
-                                    <option key={option} value={option}>
-                                      {option}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                <input
-                                  type={header.input_type || 'text'}
-                                  step={header.input_type === 'number' ? 'any' : undefined}
-                                  value={item[header.key] || ''}
-                                  onChange={(event) =>
-                                    updateItemValue(rowIndex, header.key, event.target.value)
-                                  }
-                                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                                />
-                              )}
-                            </label>
-                          ))}
+                              Hapus item
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                          {templateAnalysis.headers
+                            .filter((header) => header.editable)
+                            .map((header) => (
+                              <label
+                                key={header.key}
+                                className="block text-sm font-medium text-slate-700"
+                              >
+                                {header.label}
+                                {header.options?.length ? (
+                                  <select
+                                    value={item[header.key] || ''}
+                                    onChange={(event) =>
+                                      updateItemValue(rowIndex, header.key, event.target.value)
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                                  >
+                                    <option value="">Pilih {header.label}</option>
+                                    {item[header.key] &&
+                                      !header.options.includes(item[header.key]) && (
+                                        <option value={item[header.key]}>{item[header.key]}</option>
+                                      )}
+                                    {header.options.map((option) => (
+                                      <option key={option} value={option}>
+                                        {option}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <input
+                                    type={header.input_type || 'text'}
+                                    step={header.input_type === 'number' ? 'any' : undefined}
+                                    value={item[header.key] || ''}
+                                    onChange={(event) =>
+                                      updateItemValue(rowIndex, header.key, event.target.value)
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                                  />
+                                )}
+                              </label>
+                            ))}
+                        </div>
                       </div>
+                      {rowIndex === itemRows.length - 1 && (
+                        <button
+                          type="button"
+                          disabled={
+                            templateAnalysis.max_items != null &&
+                            itemRows.length >= templateAnalysis.max_items
+                          }
+                          onClick={() => setItemRows((current) => [...current, {}])}
+                          className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Plus size={15} />
+                          Tambah item
+                        </button>
+                      )}
                     </div>
                   ))}
                 </section>
@@ -2262,7 +2447,8 @@ function App() {
             <form onSubmit={openFolderEmailDraft} className="space-y-4">
               <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
                 ZIP <strong>{folderPreview.folder_name}.zip</strong> belum tentu sudah diunduh.
-                Unduh ZIP, lalu buka aplikasi email. Penerima, subjek, dan isi akan diisi; lampirkan
+                Unduh ZIP, lalu buka Gmail menggunakan akun Google yang aktif. Penerima, subjek,
+                dan isi akan diisi; lampirkan
                 ZIP secara manual sebelum mengirim.
               </p>
               {folderWorkflowError && (
@@ -2368,7 +2554,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                   >
                     <Send size={15} />
-                    Buka aplikasi email
+                    Buka Gmail
                   </button>
                   <button
                     type="button"
@@ -2598,6 +2784,9 @@ function App() {
                             <FieldOptionsEditor
                               label={field.label}
                               options={templateFieldOptions[field.key]}
+                              templates={spreadsheetTemplates}
+                              currentTemplateId={editingTemplateId}
+                              currentTemplateOptions={templateFieldOptions}
                               onChange={(options) =>
                                 setTemplateFieldOptions((current) => ({
                                   ...current,
@@ -2790,6 +2979,9 @@ function App() {
                     <FieldOptionsEditor
                       label={field.label}
                       options={templateFieldOptions[field.key]}
+                      templates={spreadsheetTemplates}
+                      currentTemplateId={editingTemplateId}
+                      currentTemplateOptions={templateFieldOptions}
                       onChange={(options) =>
                         setTemplateFieldOptions((current) => ({
                           ...current,
