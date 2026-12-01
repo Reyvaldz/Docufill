@@ -1967,65 +1967,13 @@ function App() {
       </div>
 
       {dialog === 'choose-document-category' && (
-        <Modal title="Mulai dokumen" onClose={() => setDialog(null)}>
+        <Modal title="Pilih divisi" onClose={() => setDialog(null)}>
           <div className="space-y-6">
             <p className="text-sm text-slate-600">
-              Tentukan hasil yang ingin dibuat, lalu pilih divisi dan template. Anda bisa meninjau
-              dokumen sebelum mengunduh atau menyiapkan email.
+              Pilih divisi terlebih dahulu. Setelah itu, pilih jenis dokumen dan template yang
+              tersedia untuk divisi tersebut.
             </p>
             <section className="space-y-3">
-              <h3 className="text-sm font-semibold text-slate-800">
-                1. Pilih cara menyiapkan dokumen
-              </h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {[
-                  {
-                    id: 'document',
-                    email: false,
-                    label: 'Dokumen saja',
-                    description: 'Buat file Excel untuk diunduh nanti.',
-                    icon: FileText,
-                  },
-                  {
-                    id: 'folder',
-                    email: false,
-                    label: 'Folder dokumen',
-                    description: 'Simpan Excel dan foto dokumentasi dalam folder ZIP.',
-                    icon: FolderKanban,
-                  },
-                ].map((option) => {
-                  const OptionIcon = option.icon
-                  const selected =
-                    creationType === option.id && emailAfterCreation === option.email
-                  return (
-                    <button
-                      key={option.label}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        setCreationType(option.id)
-                        setEmailAfterCreation(option.email)
-                      }}
-                      className={`rounded-xl border p-4 text-left transition ${
-                        selected
-                          ? 'border-brand-500 bg-brand-50 ring-2 ring-brand-100'
-                          : 'border-slate-200 bg-white hover:border-brand-300'
-                      }`}
-                    >
-                      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
-                        <OptionIcon size={18} />
-                      </span>
-                      <span className="block font-semibold text-slate-900">{option.label}</span>
-                      <span className="mt-1 block text-xs leading-5 text-slate-500">
-                        {option.description}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </section>
-            <section className="space-y-3">
-              <h3 className="text-sm font-semibold text-slate-800">2. Pilih divisi</h3>
               <div className="grid gap-3 sm:grid-cols-2">
                 {categories.map((category) => {
                   const templateCount = spreadsheetTemplates.filter(
@@ -2038,7 +1986,7 @@ function App() {
                       type="button"
                       onClick={() => {
                         setSelectedCategoryId(String(category.id))
-                        setDialog('choose-document-template')
+                        setDialog('choose-document-type')
                       }}
                       className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand-300 hover:bg-brand-50"
                     >
@@ -2064,9 +2012,9 @@ function App() {
         </Modal>
       )}
 
-      {dialog === 'choose-document-template' && (
+      {dialog === 'choose-document-type' && (
         <Modal
-          title={`Pilih template${selectedCategory ? ` · ${selectedCategory.name}` : ''}`}
+          title={`Pilih jenis dokumen${selectedCategory ? ` · ${selectedCategory.name}` : ''}`}
           onClose={() => setDialog(null)}
         >
           <div className="space-y-4">
@@ -2075,8 +2023,77 @@ function App() {
               onClick={() => setDialog('choose-document-category')}
               className="text-sm font-medium text-brand-700 hover:underline"
             >
-              Ganti divisi
+              Kembali pilih divisi
             </button>
+            <p className="text-sm text-slate-600">
+              Pilih cara membuat dokumen untuk divisi {selectedCategory?.name || 'ini'}.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[
+                {
+                  id: 'document',
+                  label: 'Dokumen saja',
+                  description: 'Buat file Excel untuk diunduh nanti.',
+                  icon: FileText,
+                },
+                {
+                  id: 'folder',
+                  label: 'Folder dokumen',
+                  description: 'Simpan Excel dan foto dokumentasi dalam folder ZIP.',
+                  icon: FolderKanban,
+                },
+              ].map((option) => {
+                const OptionIcon = option.icon
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => {
+                      setCreationType(option.id)
+                      setEmailAfterCreation(false)
+                      setDialog('choose-document-template')
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand-300 hover:bg-brand-50"
+                  >
+                    <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
+                      <OptionIcon size={18} />
+                    </span>
+                    <span className="block font-semibold text-slate-900">{option.label}</span>
+                    <span className="mt-1 block text-xs leading-5 text-slate-500">
+                      {option.description}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {dialog === 'choose-document-template' && (
+        <Modal
+          title={`Pilih yang ingin dibuat · ${
+            creationType === 'folder' ? 'Folder' : 'Dokumen'
+          }${selectedCategory ? ` · ${selectedCategory.name}` : ''}`}
+          onClose={() => setDialog(null)}
+        >
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-4">
+              <button
+                type="button"
+                onClick={() => setDialog('choose-document-type')}
+                className="text-sm font-medium text-brand-700 hover:underline"
+              >
+                Ganti jenis dokumen
+              </button>
+              <button
+                type="button"
+                onClick={() => setDialog('choose-document-category')}
+                className="text-sm font-medium text-brand-700 hover:underline"
+              >
+                Ganti divisi
+              </button>
+            </div>
             {categoryTemplates.length ? (
               <div className="grid gap-3">
                 {categoryTemplates.map((template) => (
