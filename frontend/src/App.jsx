@@ -954,21 +954,48 @@ function App() {
           `${API_URL}/documents/${generatedDocument.data.id}/folder-preview`,
         )
         setFolderPreview(preview)
-        setFolderWorkflowStep(emailAfterCreation ? 'email' : 'review')
+        setFolderWorkflowStep('review')
         setFolderWorkflowError('')
         setSelectedEmailRecipients([])
         setSelectedEmailTemplateId('')
-        setEmailSubject(emailAfterCreation ? preview.document_name : '')
+        setEmailSubject('')
         setEmailBody('')
         setDialog('folder-workflow')
         setNotice(
-          emailAfterCreation
-            ? `Folder "${preview.folder_name}" dibuat. Lengkapi detail email untuk membuka draft Gmail.`
-            : `Folder "${preview.folder_name}" dibuat. Periksa Excel dan foto sebelum melanjutkan.`,
+          `Folder "${preview.folder_name}" dibuat. Periksa isi Excel dan foto sebelum melanjutkan.`,
         )
       } else if (documentMode === 'create') {
-        setDialog(null)
-        setNotice('Dokumen berhasil dibuat tanpa folder.')
+        setFolderPreview({
+          id: generatedDocument.data.id,
+          folder_name: null,
+          document_name: generatedDocument.data.name || outputName,
+          template_name: selectedTemplate?.name || '',
+          sheet_name: templateAnalysis.sheet_name || '',
+          excel_url: generatedDocument.data.file_path || '',
+          fields: templateAnalysis.fields
+            .filter((field) => !templateAnalysis.hidden_fields?.includes(field.key))
+            .map((field) => ({
+              key: field.key,
+              label: field.label,
+              value: formFields[field.key] || '',
+            })),
+          custom_fields: customFields.map((field) => ({
+            key: field.key,
+            label: field.label,
+            value: field.value || '',
+          })),
+          headers: templateAnalysis.headers || [],
+          items,
+          photos: [],
+        })
+        setFolderWorkflowStep('review')
+        setFolderWorkflowError('')
+        setSelectedEmailRecipients([])
+        setSelectedEmailTemplateId('')
+        setEmailSubject('')
+        setEmailBody('')
+        setDialog('folder-workflow')
+        setNotice('Dokumen berhasil dibuat. Periksa isi Excel sebelum melanjutkan.')
       } else {
         setDialog(null)
         setNotice(
@@ -2613,7 +2640,13 @@ function App() {
 
       {dialog === 'folder-workflow' && folderPreview && (
         <Modal
-          title={folderWorkflowStep === 'review' ? 'Periksa isi folder' : 'Kirim folder lewat email'}
+          title={
+            folderWorkflowStep === 'review'
+              ? folderPreview.folder_name
+                ? 'Periksa isi folder'
+                : 'Periksa isi dokumen'
+              : 'Kirim dokumen lewat email'
+          }
           onClose={() => setDialog(null)}
           wide
         >
@@ -2730,7 +2763,14 @@ function App() {
                   {folderWorkflowError}
                 </p>
               )}
-              <div className="flex justify-end border-t border-slate-200 pt-4">
+              <div className="flex flex-wrap justify-between gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setDialog('new-document')}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
+                >
+                  Kembali isi data
+                </button>
                 <button
                   type="button"
                   onClick={continueToEmail}
