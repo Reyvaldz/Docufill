@@ -23,11 +23,12 @@ class DocumentPreviewTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             output_path = Path(temporary_directory) / 'reimbursement.xlsx'
-            with (
-                patch('app.main._spreadsheet_document_source', return_value=(None, None, output_path, analysis, data)),
-                patch('app.main.GENERATED_DIR', Path(temporary_directory)),
+            with patch(
+                'app.main._spreadsheet_document_source',
+                return_value=(None, None, output_path, analysis, data),
             ):
-                preview = get_document_folder_preview(document.id, db)
+                with patch('app.main.GENERATED_DIR', Path(temporary_directory)):
+                    preview = get_document_folder_preview(document.id, db)
 
         self.assertIsNone(preview['folder_name'])
         self.assertEqual('Reimbursement', preview['document_name'])
