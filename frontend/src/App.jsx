@@ -1186,6 +1186,17 @@ function App() {
     setFolderZipBusy(true)
     setFolderWorkflowError('')
     try {
+      if (!folderPreview.folder_name) {
+        const link = document.createElement('a')
+        link.href = folderPreview.excel_url
+        link.download = `${folderPreview.document_name}.xlsx`
+        link.rel = 'noopener'
+        document.body.append(link)
+        link.click()
+        link.remove()
+        setNotice(`Excel "${folderPreview.document_name}.xlsx" berhasil diunduh.`)
+        return
+      }
       const { data } = await axios.get(
         `${API_URL}/documents/${folderPreview.id}/download-folder`,
         { responseType: 'blob' },
@@ -1966,7 +1977,7 @@ function App() {
               <h3 className="text-sm font-semibold text-slate-800">
                 1. Pilih cara menyiapkan dokumen
               </h3>
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 {[
                   {
                     id: 'document',
@@ -2012,12 +2023,6 @@ function App() {
                   )
                 })}
               </div>
-              {emailAfterCreation && (
-                <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-900">
-                  Draft Gmail akan dibuka setelah folder dibuat. Anda tetap perlu memeriksa penerima
-                  dan melampirkan ZIP secara manual sebelum mengirim.
-                </p>
-              )}
             </section>
             <section className="space-y-3">
               <h3 className="text-sm font-semibold text-slate-800">2. Pilih divisi</h3>
@@ -2653,8 +2658,12 @@ function App() {
           {folderWorkflowStep === 'review' ? (
             <div className="space-y-5">
               <div className="rounded-xl bg-brand-50 p-4">
-                <p className="text-sm text-slate-600">Folder</p>
-                <h3 className="text-lg font-semibold text-slate-900">{folderPreview.folder_name}</h3>
+                <p className="text-sm text-slate-600">
+                  {folderPreview.folder_name ? 'Folder' : 'Dokumen'}
+                </p>
+                <h3 className="text-lg font-semibold text-slate-900">
+                  {folderPreview.folder_name || folderPreview.document_name}
+                </h3>
                 <p className="mt-1 text-sm text-slate-600">
                   Dokumen: {folderPreview.document_name} · Template: {folderPreview.template_name} · Sheet: {folderPreview.sheet_name}
                 </p>
@@ -2783,10 +2792,14 @@ function App() {
           ) : (
             <form onSubmit={openFolderEmailDraft} className="space-y-4">
               <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
-                Saat membuka Gmail, ZIP <strong>{folderPreview.folder_name}.zip</strong> juga akan
-                mulai diunduh. Lampirkan ZIP dari folder Downloads secara manual karena browser
-                tidak mengizinkan aplikasi menambahkan lampiran langsung ke Gmail. Penerima,
-                subjek, dan isi email akan disiapkan untuk akun Google yang sedang aktif.
+                Saat membuka Gmail, {folderPreview.folder_name ? (
+                  <>ZIP <strong>{folderPreview.folder_name}.zip</strong></>
+                ) : (
+                  <>Excel <strong>{folderPreview.document_name}.xlsx</strong></>
+                )}{' '}
+                juga akan mulai diunduh. Lampirkan file dari folder Downloads secara manual karena
+                browser tidak mengizinkan aplikasi menambahkan lampiran langsung ke Gmail.
+                Penerima, subjek, dan isi email akan disiapkan untuk akun Google yang sedang aktif.
               </p>
               {folderWorkflowError && (
                 <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
@@ -2891,7 +2904,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                   >
                     <Send size={15} />
-                    Unduh ZIP & buka Gmail
+                    {folderPreview.folder_name ? 'Unduh ZIP & buka Gmail' : 'Unduh Excel & buka Gmail'}
                   </button>
                   <button
                     type="button"
@@ -2900,7 +2913,11 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50"
                   >
                     <Download size={15} />
-                    {folderZipBusy ? 'Menyiapkan ZIP…' : 'Unduh folder'}
+                    {folderZipBusy
+                      ? 'Menyiapkan file…'
+                      : folderPreview.folder_name
+                        ? 'Unduh folder'
+                        : 'Unduh Excel'}
                   </button>
                 </div>
               </div>
