@@ -11,6 +11,7 @@ import {
   FolderKanban,
   Image,
   LayoutGrid,
+  Mail,
   Moon,
   Pencil,
   Plus,
@@ -300,6 +301,7 @@ function App() {
   const [theme, setTheme] = useState(loadSavedTheme)
   const [wallpaperBusy, setWallpaperBusy] = useState(false)
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
+  const [selectedTemplateDivisionId, setSelectedTemplateDivisionId] = useState('all')
   const [returnToTemplatePicker, setReturnToTemplatePicker] = useState(false)
   const [saving, setSaving] = useState(false)
   const [deletingTemplateId, setDeletingTemplateId] = useState(null)
@@ -308,6 +310,7 @@ function App() {
   const [formTemplateId, setFormTemplateId] = useState('')
   const [documentMode, setDocumentMode] = useState('create')
   const [creationType, setCreationType] = useState('folder')
+  const [emailAfterCreation, setEmailAfterCreation] = useState(false)
   const [editingDocumentId, setEditingDocumentId] = useState(null)
   const [documentName, setDocumentName] = useState('')
   const [purpose, setPurpose] = useState('')
@@ -375,6 +378,18 @@ function App() {
   )
   const categoryTemplates = spreadsheetTemplates.filter(
     (template) => String(template.category_id) === selectedCategoryId,
+  )
+  const templateDivisions = categories.map((category) => ({
+    ...category,
+    templates: templates.filter(
+      (template) => String(template.category_id) === String(category.id),
+    ),
+  }))
+  const visibleTemplateDivisions = templateDivisions.filter(
+    (division) =>
+      (selectedTemplateDivisionId === 'all' ||
+        String(division.id) === selectedTemplateDivisionId) &&
+      division.templates.length > 0,
   )
   const selectedCategory = categories.find(
     (category) => String(category.id) === selectedCategoryId,
@@ -616,13 +631,18 @@ function App() {
       ? '0 1px 4px rgba(0, 0, 0, 0.75)'
       : '0 1px 4px rgba(255, 255, 255, 0.85)'
 
-  const openNewDocument = (template, nextCreationType = creationType) => {
+  const openNewDocument = (
+    template,
+    nextCreationType = creationType,
+    nextEmailAfterCreation = emailAfterCreation,
+  ) => {
     if (!template) {
       if (!categories.length) {
-        setNotice('Kategori belum tersedia. Tambahkan kategori sebelum membuat template dokumen.')
+        setNotice('Belum ada divisi tersedia untuk membuat dokumen.')
         return
       }
       setCreationType(nextCreationType)
+      setEmailAfterCreation(nextEmailAfterCreation)
       setSelectedCategoryId('')
       setReturnToTemplatePicker(false)
       setDialog('choose-document-category')
@@ -631,6 +651,7 @@ function App() {
 
     setSelectedCategoryId(String(template.category_id))
     setCreationType(nextCreationType)
+    setEmailAfterCreation(nextEmailAfterCreation)
     setReturnToTemplatePicker(false)
     setFormTemplateId(String(template.id))
     setDocumentMode('create')
@@ -933,14 +954,18 @@ function App() {
           `${API_URL}/documents/${generatedDocument.data.id}/folder-preview`,
         )
         setFolderPreview(preview)
-        setFolderWorkflowStep('review')
+        setFolderWorkflowStep(emailAfterCreation ? 'email' : 'review')
         setFolderWorkflowError('')
         setSelectedEmailRecipients([])
         setSelectedEmailTemplateId('')
-        setEmailSubject('')
+        setEmailSubject(emailAfterCreation ? preview.document_name : '')
         setEmailBody('')
         setDialog('folder-workflow')
-        setNotice(`Folder "${preview.folder_name}" dibuat. Periksa Excel dan foto sebelum melanjutkan.`)
+        setNotice(
+          emailAfterCreation
+            ? `Folder "${preview.folder_name}" dibuat. Lengkapi detail email untuk membuka draft Gmail.`
+            : `Folder "${preview.folder_name}" dibuat. Periksa Excel dan foto sebelum melanjutkan.`,
+        )
       } else if (documentMode === 'create') {
         setDialog(null)
         setNotice('Dokumen berhasil dibuat tanpa folder.')
@@ -1397,24 +1422,14 @@ function App() {
                   </button>
                 )}
                 {activeSection === 'documents' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => openNewDocument(null, 'document')}
-                      className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-sky-600/20 hover:bg-sky-700"
-                    >
-                      <FileText size={16} />
-                      Buat dokumen
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openNewDocument(null, 'folder')}
-                      className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
-                    >
-                      <FolderKanban size={16} />
-                      Buat folder
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => openNewDocument(null, 'document', false)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
+                  >
+                    <FilePlus size={16} />
+                    Buat dokumen
+                  </button>
                 )}
                 {activeSection === 'templates' && (
                   <button
@@ -1426,7 +1441,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
                   >
                     <Plus size={16} />
-                    New template
+                    Tambah template
                   </button>
                 )}
                 {activeSection === 'email-templates' && (
@@ -1603,78 +1618,146 @@ function App() {
                 aria-labelledby="templates-tab"
                 className="card"
               >
-                <div className="mb-5 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium uppercase tracking-[0.2em] text-slate-500">
-                      Template library
-                    </p>
-                    <h3 className="text-xl font-semibold text-slate-900">Managed templates</h3>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Unggah .xlsx untuk membaca kolom otomatis dan membuat form dokumen.
-                    </p>
-                  </div>
+                <div className="mb-6">
+                  <p className="text-sm font-medium uppercase tracking-[0.2em] text-slate-500">
+                    Pustaka template
+                  </p>
+                  <h3 className="text-xl font-semibold text-slate-900">Template per divisi</h3>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Pilih divisi untuk menemukan template. Saat menambahkan template, tentukan divisinya.
+                  </p>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Filter template berdasarkan divisi"
+                  className="mb-6 flex flex-wrap gap-2"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={selectedTemplateDivisionId === 'all'}
+                    onClick={() => setSelectedTemplateDivisionId('all')}
+                    className={`rounded-full px-4 py-2 text-sm font-medium transition ${
+                      selectedTemplateDivisionId === 'all'
+                        ? 'bg-brand-600 text-white'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:border-brand-300'
+                    }`}
+                  >
+                    Semua divisi <span className="ml-1 opacity-75">({templates.length})</span>
+                  </button>
+                  {templateDivisions.map((division) => (
+                    <button
+                      key={division.id}
+                      type="button"
+                      aria-pressed={selectedTemplateDivisionId === String(division.id)}
+                      onClick={() => setSelectedTemplateDivisionId(String(division.id))}
+                      className={`rounded-full px-4 py-2 text-sm font-medium transition ${
+                        selectedTemplateDivisionId === String(division.id)
+                          ? 'bg-brand-600 text-white'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:border-brand-300'
+                      }`}
+                    >
+                      {division.name}
+                      <span className="ml-1 opacity-75">({division.templates.length})</span>
+                    </button>
+                  ))}
                 </div>
 
                 {!templates.length && (
-                  <p className="text-sm text-slate-500">
-                    Belum ada template. Unggah file Excel untuk mulai.
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
+                    <FileText className="mx-auto text-slate-400" size={28} />
+                    <p className="mt-3 font-semibold text-slate-800">Belum ada template</p>
+                    <p className="mt-1 text-sm text-slate-500">
+                      Tambahkan template dan pilih divisi agar mudah ditemukan.
+                    </p>
+                  </div>
+                )}
+                {templates.length > 0 && !visibleTemplateDivisions.length && (
+                  <p className="rounded-xl bg-slate-50 p-5 text-center text-sm text-slate-500">
+                    Belum ada template di divisi ini.
                   </p>
                 )}
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                  {templates.map((template) => (
-                    <div key={template.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                      <div className="mb-3 flex items-center justify-between">
-                        <span className="rounded-full bg-brand-100 px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-700">
-                          {template.status}
-                        </span>
-                        <span className="text-xs font-medium text-slate-500">v{template.version}</span>
-                      </div>
-                      <h4 className="text-base font-semibold text-slate-900">{template.name}</h4>
-                      <p className="mt-2 text-sm text-slate-600">
-                        {template.description || 'Document template ready for form mapping.'}
-                      </p>
-                      <div className="mt-4 space-y-3 text-xs text-slate-500">
-                        <div className="flex items-center justify-between">
-                          <span>{template.category_name || 'Finance'}</span>
-                          {template.file_name?.toLowerCase().endsWith('.xlsx') ? (
-                            <button
-                              type="button"
-                              onClick={() => openNewDocument(template, 'document')}
-                              className="font-medium text-brand-700"
-                            >
-                              Use
-                            </button>
-                          ) : (
-                            <span className="text-slate-400">Excel diperlukan untuk form otomatis</span>
-                          )}
+                <div className="space-y-8">
+                  {visibleTemplateDivisions.map((division) => (
+                    <section key={division.id} className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <div>
+                          <h4 className="font-semibold text-slate-900">{division.name}</h4>
+                          <p className="mt-0.5 text-sm text-slate-500">
+                            {division.description || 'Template untuk divisi ini.'}
+                          </p>
                         </div>
-                        <p className="flex items-center gap-1.5">
-                          <CalendarDays size={14} />
-                          {formatDate(template.created_at)}
-                        </p>
+                        <span className="shrink-0 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
+                          {division.templates.length} template
+                        </span>
                       </div>
-                      <div className="mt-4 space-y-2 border-t border-slate-200 pt-4">
-                        {template.file_name?.toLowerCase().endsWith('.xlsx') && (
-                          <button
-                            type="button"
-                            onClick={() => openTemplateFieldEditor(template)}
-                            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
+                      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                        {division.templates.map((template) => (
+                          <div
+                            key={template.id}
+                            className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
                           >
-                            <Pencil size={14} />
-                            Edit form template
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={deletingTemplateId === template.id}
-                          onClick={() => deleteTemplate(template)}
-                          className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
-                        >
-                          <Trash2 size={14} />
-                          {deletingTemplateId === template.id ? 'Deleting…' : 'Delete template'}
-                        </button>
+                            <div className="mb-3 flex items-center justify-between">
+                              <span className="rounded-full bg-brand-100 px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-700">
+                                {template.status}
+                              </span>
+                              <span className="text-xs font-medium text-slate-500">
+                                v{template.version}
+                              </span>
+                            </div>
+                            <h4 className="text-base font-semibold text-slate-900">{template.name}</h4>
+                            <p className="mt-2 text-sm text-slate-600">
+                              {template.description || 'Template siap dipetakan menjadi form dokumen.'}
+                            </p>
+                            <div className="mt-4 space-y-3 text-xs text-slate-500">
+                              <div className="flex items-center justify-between">
+                                <span>{division.name}</span>
+                                {template.file_name?.toLowerCase().endsWith('.xlsx') ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNewDocument(template, 'document', false)}
+                                    className="font-medium text-brand-700"
+                                  >
+                                    Gunakan
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-400">
+                                    Excel diperlukan untuk form otomatis
+                                  </span>
+                                )}
+                              </div>
+                              <p className="flex items-center gap-1.5">
+                                <CalendarDays size={14} />
+                                {formatDate(template.created_at)}
+                              </p>
+                            </div>
+                            <div className="mt-4 space-y-2 border-t border-slate-200 pt-4">
+                              {template.file_name?.toLowerCase().endsWith('.xlsx') && (
+                                <button
+                                  type="button"
+                                  onClick={() => openTemplateFieldEditor(template)}
+                                  className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
+                                >
+                                  <Pencil size={14} />
+                                  Edit form template
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={deletingTemplateId === template.id}
+                                onClick={() => deleteTemplate(template)}
+                                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                              >
+                                <Trash2 size={14} />
+                                {deletingTemplateId === template.id
+                                  ? 'Menghapus…'
+                                  : 'Hapus template'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    </div>
+                    </section>
                   ))}
                 </div>
               </section>
@@ -1840,45 +1923,112 @@ function App() {
       </div>
 
       {dialog === 'choose-document-category' && (
-        <Modal title="Pilih kategori dokumen" onClose={() => setDialog(null)}>
-          <div className="space-y-4">
+        <Modal title="Mulai dokumen" onClose={() => setDialog(null)}>
+          <div className="space-y-6">
             <p className="text-sm text-slate-600">
-              Pilih kategori terlebih dahulu. Daftar berikutnya hanya menampilkan template Excel
-              yang terdaftar pada kategori tersebut.
+              Tentukan hasil yang ingin dibuat, lalu pilih divisi dan template. Anda bisa meninjau
+              dokumen sebelum mengunduh atau menyiapkan email.
             </p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {categories.map((category) => {
-                const templateCount = spreadsheetTemplates.filter(
-                  (template) => String(template.category_id) === String(category.id),
-                ).length
+            <section className="space-y-3">
+              <h3 className="text-sm font-semibold text-slate-800">
+                1. Pilih cara menyiapkan dokumen
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[
+                  {
+                    id: 'document',
+                    email: false,
+                    label: 'Dokumen saja',
+                    description: 'Buat file Excel untuk diunduh nanti.',
+                    icon: FileText,
+                  },
+                  {
+                    id: 'folder',
+                    email: false,
+                    label: 'Folder dokumen',
+                    description: 'Simpan Excel dan foto dokumentasi dalam folder ZIP.',
+                    icon: FolderKanban,
+                  },
+                  {
+                    id: 'folder',
+                    email: true,
+                    label: 'Folder + email',
+                    description: 'Buat folder lalu siapkan draft email dengan ZIP.',
+                    icon: Mail,
+                  },
+                ].map((option) => {
+                  const OptionIcon = option.icon
+                  const selected =
+                    creationType === option.id && emailAfterCreation === option.email
+                  return (
+                    <button
+                      key={option.label}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setCreationType(option.id)
+                        setEmailAfterCreation(option.email)
+                      }}
+                      className={`rounded-xl border p-4 text-left transition ${
+                        selected
+                          ? 'border-brand-500 bg-brand-50 ring-2 ring-brand-100'
+                          : 'border-slate-200 bg-white hover:border-brand-300'
+                      }`}
+                    >
+                      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
+                        <OptionIcon size={18} />
+                      </span>
+                      <span className="block font-semibold text-slate-900">{option.label}</span>
+                      <span className="mt-1 block text-xs leading-5 text-slate-500">
+                        {option.description}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              {emailAfterCreation && (
+                <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-900">
+                  Draft Gmail akan dibuka setelah folder dibuat. Anda tetap perlu memeriksa penerima
+                  dan melampirkan ZIP secara manual sebelum mengirim.
+                </p>
+              )}
+            </section>
+            <section className="space-y-3">
+              <h3 className="text-sm font-semibold text-slate-800">2. Pilih divisi</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {categories.map((category) => {
+                  const templateCount = spreadsheetTemplates.filter(
+                    (template) => String(template.category_id) === String(category.id),
+                  ).length
 
-                return (
-                  <button
-                    key={category.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategoryId(String(category.id))
-                      setDialog('choose-document-template')
-                    }}
-                    className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand-300 hover:bg-brand-50"
-                  >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                      <FolderKanban size={18} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-semibold text-slate-900">{category.name}</span>
-                      <span className="mt-1 block text-sm text-slate-500">
-                        {category.description || 'Template dokumen untuk kategori ini.'}
+                  return (
+                    <button
+                      key={category.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId(String(category.id))
+                        setDialog('choose-document-template')
+                      }}
+                      className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand-300 hover:bg-brand-50"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+                        <FolderKanban size={18} />
                       </span>
-                      <span className="mt-3 block text-xs font-medium text-brand-700">
-                        {templateCount} template Excel
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold text-slate-900">{category.name}</span>
+                        <span className="mt-1 block text-sm text-slate-500">
+                          {category.description || 'Template dokumen untuk divisi ini.'}
+                        </span>
+                        <span className="mt-3 block text-xs font-medium text-brand-700">
+                          {templateCount} template Excel
+                        </span>
                       </span>
-                    </span>
-                    <ArrowUpRight className="mt-1 shrink-0 text-brand-700" size={16} />
-                  </button>
-                )
-              })}
-            </div>
+                      <ArrowUpRight className="mt-1 shrink-0 text-brand-700" size={16} />
+                    </button>
+                  )
+                })}
+              </div>
+            </section>
           </div>
         </Modal>
       )}
@@ -1894,7 +2044,7 @@ function App() {
               onClick={() => setDialog('choose-document-category')}
               className="text-sm font-medium text-brand-700 hover:underline"
             >
-              Ganti kategori
+              Ganti divisi
             </button>
             {categoryTemplates.length ? (
               <div className="grid gap-3">
@@ -1925,10 +2075,10 @@ function App() {
               <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
                 <FileText className="mx-auto text-slate-400" size={24} />
                 <p className="mt-3 font-semibold text-slate-900">
-                  Belum ada template Excel untuk kategori ini
+                  Belum ada template Excel untuk divisi ini
                 </p>
                 <p className="mt-1 text-sm text-slate-500">
-                  Unggah template baru dan pilih kategori {selectedCategory?.name || 'ini'}.
+                  Unggah template baru dan pilih divisi {selectedCategory?.name || 'ini'}.
                 </p>
                 <button
                   type="button"
@@ -1969,14 +2119,14 @@ function App() {
                     htmlFor="document-template-select"
                     className="block text-sm font-medium text-slate-700"
                   >
-                    Template Excel · {selectedCategory?.name || 'Kategori'}
+                    Template Excel · Divisi {selectedCategory?.name || ''}
                   </label>
                   <button
                     type="button"
                     onClick={() => setDialog('choose-document-category')}
                     className="text-sm font-medium text-brand-700 hover:underline"
                   >
-                    Ganti kategori
+                    Ganti divisi
                   </button>
                 </div>
                 <div className="relative mt-1">
@@ -2806,7 +2956,7 @@ function App() {
 
       {dialog === 'upload-template' && (
         <Modal
-          title="Unggah template Excel"
+          title="Tambah template"
           onClose={() => {
             setReturnToTemplatePicker(false)
             setDialog(null)
@@ -2814,14 +2964,14 @@ function App() {
         >
           <form onSubmit={uploadTemplate} className="space-y-5">
             <p className="rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-900">
-              Isi detail template dan pilih file .xlsx. Setelah diunggah, Anda bisa menambahkan
+              Isi detail template, pilih divisi, lalu unggah file .xlsx. Setelah diunggah, Anda bisa menambahkan
               pilihan dropdown sendiri di pengaturan form. Nomor pengajuan boleh dikosongkan.
             </p>
             <section className="space-y-4 rounded-xl border border-slate-200 p-4">
               <h3 className="text-sm font-semibold text-slate-900">Informasi template</h3>
               <FormField name="name" label="Nama template" required />
               <label className="block text-sm font-medium text-slate-700">
-                Kategori
+                Divisi
                 <select
                   name="category_id"
                   required

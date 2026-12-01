@@ -108,9 +108,9 @@ offered as calendar fields when their adjacent cells are blank. Only recognized
 name, purpose, department, and date labels are shown as document information;
 other text such as titles, reference numbers, and prefilled values is left
 untouched.
-Date columns use a calendar picker, and amount columns use numeric inputs so
-spreadsheet totals can calculate. Numbering columns such as `No.` are filled
-automatically. Columns are offered as item inputs only when the first row below
+Date columns use a calendar picker, and amount columns use manually typed numeric
+inputs (without spinner buttons) so spreadsheet totals can calculate. Numbering
+columns such as `No.` are filled automatically. Columns are offered as item inputs only when the first row below
 their header is blank. Use **Tambah item** to add rows, up to the number of
 blank rows before the template total row.
 If a template column has an Excel list validation, its form field becomes a
@@ -133,8 +133,11 @@ Generated Excel documents can be reopened with **Edit** or started as a
 pre-filled **Copy** from either document list. Editing updates the existing
 generated file; copying creates a separate document and file.
 
-When creating an Excel output, choose **Buat dokumen** to generate just the
-workbook, or **Buat folder** to store it with optional JPG, PNG, or WebP
+The template library groups templates by division and provides a division filter.
+Choose the division when uploading a template to keep the library organized.
+
+When creating an Excel output, choose **Dokumen saja** to generate just the
+workbook, **Folder dokumen** to store it with optional JPG, PNG, or WebP
 documentation/realization photos. Folder photos can be added in multiple
 selections. DocuFill stores the folder and its files in the application's
 `DATA_DIR`; it does not request access to a folder on the user's device. Each
@@ -143,9 +146,11 @@ and selected photos. Uploads allow up to 10 photos, 8 MB each and 30 MB total.
 The Excel filename uses `Pengajuan (tujuan) - (nama) (DDMMYYYY).xlsx`, for example
 `Pengajuan Reimbursement - Reyval Danendra 06112026.xlsx`.
 
-After creation, DocuFill opens a review step with the Excel fields, item rows,
-and photo previews. Continue to the email step to choose saved recipients, an
-optional email template, a subject, and an editable message.
+Choose **Folder + email** to skip directly to email preparation after creating
+the folder. Otherwise, DocuFill opens a review step with the Excel fields, item
+rows, and photo previews; continue to the email step when ready. The email step
+lets you choose saved recipients, an optional email template, a subject, and an
+editable message. You can still return to the folder review before opening Gmail.
 Editing a generated folder also lets you append multiple photos, within the
 same per-folder upload limits.
 The dashboard also shows the latest generated documents and a ranking of the
@@ -175,7 +180,7 @@ curl -F "file=@samples/sample-reimbursement.xlsx" \
   http://localhost:8000/api/templates
 ```
 
-After upload, select **Use** on the template card. DocuFill analyzes the headers
+After upload, select **Gunakan** on the template card. DocuFill analyzes the headers
 and document labels before showing the form. It creates a new `.xlsx` copy and
 does not modify the uploaded template.
 
