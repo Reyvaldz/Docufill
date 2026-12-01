@@ -22,6 +22,7 @@ PKG_REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 CONTENT_TYPES_NS = 'http://schemas.openxmlformats.org/package/2006/content-types'
 VML_NS = 'urn:schemas-microsoft-com:vml'
 EXCEL_NS = 'urn:schemas-microsoft-com:office:excel'
+CONTROL_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
 
 
 def _create_vml_checkbox_template(path: Path) -> None:
@@ -59,6 +60,11 @@ def _create_vml_checkbox_template(path: Path) -> None:
             f'{{{EXCEL_NS}}}ClientData',
             ObjectType='Checkbox',
         )
+        if shape_id == '_x0000_s1':
+            etree.SubElement(
+                client_data,
+                f'{{{EXCEL_NS}}}Checked',
+            ).text = '1'
         anchor = etree.SubElement(client_data, f'{{{EXCEL_NS}}}Anchor')
         anchor.text = f'{column}, 0, {row}, 0, {column + 1}, 0, {row + 1}, 0'
 
@@ -72,6 +78,18 @@ def _create_vml_checkbox_template(path: Path) -> None:
                     f'{{{MAIN_NS}}}legacyDrawing',
                 )
                 legacy_drawing.set(f'{{{REL_NS}}}id', 'rId1')
+                worksheet_controls = etree.SubElement(
+                    sheet_root,
+                    f'{{{MAIN_NS}}}controls',
+                )
+                for index, (shape_id, label, _, _) in enumerate(controls, start=1):
+                    control = etree.SubElement(
+                        worksheet_controls,
+                        f'{{{MAIN_NS}}}control',
+                        name=label,
+                        shapeId=shape_id.rsplit('s', 1)[1],
+                    )
+                    control.set(f'{{{REL_NS}}}id', f'rId{index + 1}')
                 data = etree.tostring(
                     sheet_root,
                     xml_declaration=True,
@@ -86,6 +104,13 @@ def _create_vml_checkbox_template(path: Path) -> None:
                     Extension='vml',
                     ContentType='application/vnd.openxmlformats-officedocument.vmlDrawing',
                 )
+                for index in range(1, len(controls) + 1):
+                    etree.SubElement(
+                        content_types,
+                        f'{{{CONTENT_TYPES_NS}}}Override',
+                        PartName=f'/xl/ctrlProps/ctrlProp{index}.xml',
+                        ContentType='application/vnd.ms-excel.controlproperties+xml',
+                    )
                 data = etree.tostring(
                     content_types,
                     xml_declaration=True,
@@ -104,6 +129,14 @@ def _create_vml_checkbox_template(path: Path) -> None:
             Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing',
             Target='../drawings/vmlDrawing1.vml',
         )
+        for index in range(1, len(controls) + 1):
+            etree.SubElement(
+                relationships,
+                f'{{{PKG_REL_NS}}}Relationship',
+                Id=f'rId{index + 1}',
+                Type='http://schemas.microsoft.com/office/2006/relationships/ctrlProp',
+                Target=f'../ctrlProps/ctrlProp{index}.xml',
+            )
         output.writestr(
             'xl/worksheets/_rels/sheet1.xml.rels',
             etree.tostring(
@@ -113,6 +146,25 @@ def _create_vml_checkbox_template(path: Path) -> None:
                 standalone=True,
             ),
         )
+        for index in range(1, len(controls) + 1):
+            control_properties = etree.Element(
+                f'{{{CONTROL_NS}}}formControlPr',
+                nsmap={None: CONTROL_NS},
+                objectType='CheckBox',
+                lockText='1',
+                noThreeD='1',
+            )
+            if index == 1:
+                control_properties.set('checked', 'Checked')
+            output.writestr(
+                f'xl/ctrlProps/ctrlProp{index}.xml',
+                etree.tostring(
+                    control_properties,
+                    xml_declaration=True,
+                    encoding='UTF-8',
+                    standalone=True,
+                ),
+            )
         output.writestr(
             'xl/drawings/vmlDrawing1.vml',
             etree.tostring(
@@ -427,6 +479,18 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
                     for control in generated_controls
                 },
             )
+            with ZipFile(output_path) as generated_package:
+                self.assertEqual(
+                    [None, 'Checked', 'Checked', None],
+                    [
+                        etree.fromstring(
+                            generated_package.read(
+                                f'xl/ctrlProps/ctrlProp{index}.xml'
+                            )
+                        ).get('checked')
+                        for index in range(1, 5)
+                    ],
+                )
             extracted = extract_spreadsheet_data(output_path, analysis)
             self.assertEqual(
                 ['Perbaikan'],

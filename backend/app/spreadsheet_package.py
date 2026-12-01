@@ -20,6 +20,7 @@ PKG_REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 DRAWING_NS = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
 VML_NS = 'urn:schemas-microsoft-com:vml'
 EXCEL_NS = 'urn:schemas-microsoft-com:office:excel'
+CONTROL_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
 CELL_REFERENCE = re.compile(r'(?P<col_abs>\$?)(?P<col>[A-Z]{1,3})(?P<row_abs>\$?)(?P<row>[1-9]\d*)$')
 
 
@@ -42,6 +43,11 @@ def write_spreadsheet_package(
         )
         sheet_parts = _worksheet_parts(workbook_root, workbook_rels)
         vml_parts = _vml_part_sheets(source, sheet_parts)
+        control_property_updates = _control_property_updates(
+            source,
+            sheet_parts,
+            vml_checkbox_updates,
+        )
         operations = {
             sheet_name: operation
             for sheet_name, operation in row_insertions.items()
@@ -93,6 +99,11 @@ def write_spreadsheet_package(
                     data = _set_vml_checkbox_states(
                         data,
                         vml_checkbox_updates[vml_parts[name]],
+                    )
+                elif name in control_property_updates:
+                    data = _set_control_property_checked(
+                        data,
+                        control_property_updates[name],
                     )
                 elif name.startswith('xl/drawings/') and name.endswith('.xml'):
                     data = _shift_drawing_anchors(data, name, drawing_parts)
@@ -246,6 +257,86 @@ def _vml_part_sheets(source: ZipFile, sheet_parts: dict[str, str]) -> dict[str, 
             )
             vml_sheets[vml_path] = sheet_name
     return vml_sheets
+
+
+def _control_property_updates(
+    source: ZipFile,
+    sheet_parts: dict[str, str],
+    checkbox_updates: dict[str, dict[str, bool]],
+) -> dict[str, bool]:
+    names = set(source.namelist())
+    control_updates = {}
+    for sheet_name, updates in checkbox_updates.items():
+        sheet_part = sheet_parts.get(sheet_name)
+        if not sheet_part or sheet_part not in names:
+            raise ValueError(f'Sheet kontrol checkbox tidak ditemukan: {sheet_name}.')
+        sheet = etree.fromstring(source.read(sheet_part))
+        controls = sheet.findall(f'.//{{{MAIN_NS}}}control')
+        if not controls:
+            continue
+
+        relationships_path = (
+            f'{posixpath.dirname(sheet_part)}/_rels/'
+            f'{posixpath.basename(sheet_part)}.rels'
+        )
+        if relationships_path not in names:
+            raise ValueError(
+                f'Relasi kontrol checkbox tidak ditemukan untuk sheet {sheet_name}.'
+            )
+        relationships = etree.fromstring(source.read(relationships_path))
+        targets = {
+            relationship.get('Id'): relationship.get('Target')
+            for relationship in relationships.findall(
+                f'{{{PKG_REL_NS}}}Relationship'
+            )
+        }
+        controls_by_shape = {
+            _control_shape_id(control.get('shapeId', '')): control
+            for control in controls
+        }
+        for shape_id, checked in updates.items():
+            control = controls_by_shape.get(_control_shape_id(shape_id))
+            if control is None:
+                raise ValueError(
+                    f'Relasi properti Form Control tidak ditemukan: {shape_id}.'
+                )
+            target = targets.get(control.get(f'{{{REL_NS}}}id'))
+            if not target:
+                raise ValueError(
+                    f'Target properti Form Control tidak ditemukan: {shape_id}.'
+                )
+            control_part = posixpath.normpath(
+                target.lstrip('/')
+                if target.startswith('/')
+                else posixpath.join(posixpath.dirname(sheet_part), target)
+            )
+            if control_part not in names:
+                raise ValueError(
+                    f'Bagian properti Form Control tidak ditemukan: {control_part}.'
+                )
+            control_updates[control_part] = checked
+    return control_updates
+
+
+def _control_shape_id(shape_id: str) -> str:
+    match = re.fullmatch(r'_x0000_s(\d+)', shape_id)
+    return match.group(1) if match else shape_id
+
+
+def _set_control_property_checked(data: bytes, checked: bool) -> bytes:
+    document = etree.fromstring(data)
+    properties = (
+        document
+        if document.tag == f'{{{CONTROL_NS}}}formControlPr'
+        else document.find(f'.//{{{CONTROL_NS}}}formControlPr')
+    )
+    if properties is None:
+        raise ValueError('Properti Form Control Excel tidak valid.')
+    if checked:
+        properties.set('checked', 'Checked')
+    else:
+        properties.attrib.pop('checked', None)
+    return _serialize_xml(document)
 
 
 def _set_vml_checkbox_states(data: bytes, updates: dict[str, bool]) -> bytes:
