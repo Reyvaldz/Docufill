@@ -1,15 +1,25 @@
 from __future__ import annotations
 
 import re
-from copy import copy
+import posixpath
 from datetime import date
 from math import isfinite
 from pathlib import Path
+from zipfile import ZipFile
 
+from lxml import etree
+from openpyxl.cell import Cell
+from openpyxl.cell.cell import MergedCell
 from openpyxl import load_workbook
-from openpyxl.formula.translate import Translator
-from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
+from openpyxl.utils.datetime import to_excel
+from openpyxl.styles.numbers import is_date_format
 from openpyxl.worksheet.worksheet import Worksheet
+
+from .spreadsheet_package import write_spreadsheet_package
+
+_PLACEHOLDER_PATTERN = re.compile(r'\{\{\s*([^{}]+?)\s*\}\}')
+_CHECKBOX_PATTERN = re.compile(r'☐|☑|☒|□|■|\[\s*[xX ]\s*\]')
 
 
 def analyze_spreadsheet(
@@ -22,77 +32,500 @@ def analyze_spreadsheet(
     has_field_options = field_options is not None
     field_options = field_options or {}
     workbook = load_workbook(file_path)
-    candidates = []
-    form_worksheets = [
-        worksheet for worksheet in workbook.worksheets if _is_form_worksheet(worksheet.title)
-    ]
-    form_sections = [
-        (worksheet, start_row, end_row)
-        for worksheet in workbook.worksheets
-        for start_row, end_row in _form_section_ranges(worksheet)
-    ]
-    has_section_titles = any(
-        _has_section_titles(worksheet)
-        for worksheet in workbook.worksheets
-    )
-    if form_worksheets:
-        targets = [
-            (
+    try:
+        targets = _form_analysis_targets(workbook)
+        candidates = []
+        for worksheet, start_row, end_row in targets:
+            analysis = _analyze_worksheet(
+                workbook,
                 worksheet,
-                section[0],
-                section[1],
+                include_existing_fields,
+                field_options,
+                start_row,
+                end_row,
             )
-            for worksheet in form_worksheets
-            for section in (_form_section_ranges(worksheet) or [(1, worksheet.max_row)])
-        ]
-    elif has_section_titles:
-        targets = form_sections
-    else:
-        targets = [
-            (worksheet, 1, worksheet.max_row)
-            for worksheet in workbook.worksheets
-        ]
+            if analysis['headers'] or analysis['fields']:
+                analysis['section'] = {
+                    'start_row': start_row,
+                    'end_row': end_row,
+                }
+                analysis['sheet_state'] = worksheet.sheet_state
+                analysis['structure'] = _worksheet_structure(workbook, worksheet)
+                candidates.append(analysis)
 
-    for worksheet, start_row, end_row in targets:
-        analysis = _analyze_worksheet(
-            workbook,
-            worksheet,
-            include_existing_fields,
-            field_options,
-            start_row,
-            end_row,
-        )
-        if analysis['headers']:
-            candidates.append(analysis)
-
-    if not candidates:
-        workbook.close()
-        raise ValueError(
-            'Tidak ditemukan tabel dengan sedikitnya dua judul kolom berurutan pada bagian Form.'
-        )
-
-    analysis = max(
-        candidates,
-        key=lambda item: (
-            len(item['fields']) * 100 + len(item['headers']),
-            item['sheet_name'] == workbook.active.title,
-        ),
-    )
-    if custom_fields is not None:
-        worksheet = workbook[analysis['sheet_name']]
-        analysis['custom_fields'] = [
+        workbook_structure = _workbook_structure(workbook)
+        package_objects = _xlsx_package_objects(file_path)
+        workbook_structure['package_objects'] = package_objects
+        package_warnings = []
+        for sheet_name, objects in package_objects['sheets'].items():
+            sheet_warnings = []
+            for textbox in objects['drawing_textboxes']:
+                sheet_warnings.append(
+                    {
+                        'kind': 'drawing_textbox',
+                        'cell': (
+                            f"{get_column_letter(textbox['column'])}{textbox['row']}"
+                            if textbox['column'] and textbox['row']
+                            else None
+                        ),
+                        'message': 'Kotak teks DrawingML belum dipetakan ke field formulir.',
+                    }
+                )
+            for control in objects['form_controls']:
+                sheet_warnings.append(
+                    {
+                        'kind': 'form_control',
+                        'cell': None,
+                        'message': (
+                            f"Form control {control['name'] or control['shape_id'] or ''} "
+                            'belum dipetakan ke field formulir.'
+                        ),
+                    }
+                )
+            for vml_object in objects['vml_objects']:
+                if vml_object['object_type'] == 'Note':
+                    continue
+                sheet_warnings.append(
+                    {
+                        'kind': 'vml_control',
+                        'cell': (
+                            f"{get_column_letter(vml_object['column'])}{vml_object['row']}"
+                            if vml_object['column'] and vml_object['row']
+                            else None
+                        ),
+                        'message': (
+                            f"Objek VML {vml_object['object_type'] or ''} "
+                            'belum dipetakan ke field formulir.'
+                        ),
+                    }
+                )
+            package_warnings.extend(sheet_warnings)
+            for candidate in candidates:
+                if candidate['sheet_name'] == sheet_name:
+                    candidate['structure']['package_objects'] = objects
+                    candidate['unmapped_elements'].extend(sheet_warnings)
+        package_warnings.extend(
             {
-                **field,
-                'options': field_options.get(field['key'], []),
+                'kind': 'activex',
+                'cell': None,
+                'message': f'Bagian ActiveX {part} belum dipetakan ke field formulir.',
             }
-            for field in custom_fields
-        ]
-    if has_field_options:
-        analysis['field_options'] = field_options
-    if hidden_fields is not None:
-        analysis['hidden_fields'] = hidden_fields
-    workbook.close()
-    return analysis
+            for part in package_objects['activex_parts']
+        )
+
+        if not candidates:
+            return {
+                'version': 2,
+                'sheet_name': None,
+                'header_row': None,
+                'headers': [],
+                'fields': [],
+                'custom_fields': [],
+                'diagnostics': ['Tidak ditemukan area Form yang bisa dipetakan.'],
+                'unmapped_elements': package_warnings,
+                'sheets': [],
+                'workbook': workbook_structure,
+            }
+
+        primary = max(
+            candidates,
+            key=lambda item: (
+                len(item['fields']) * 100 + len(item['headers']),
+                item['sheet_name'] == workbook.active.title,
+            ),
+        )
+        if custom_fields is not None:
+            primary['custom_fields'] = [
+                {
+                    **field,
+                    'options': field_options.get(field['key'], []),
+                }
+                for field in custom_fields
+            ]
+        result = {
+            **primary,
+            'version': 2,
+            'sheets': candidates,
+            'workbook': workbook_structure,
+            'unmapped_elements': primary['unmapped_elements'],
+        }
+        if has_field_options:
+            result['field_options'] = field_options
+        if hidden_fields is not None:
+            result['hidden_fields'] = hidden_fields
+        return result
+    finally:
+        workbook.close()
+
+
+def _form_analysis_targets(workbook) -> list[tuple[Worksheet, int, int]]:
+    form_sheets = [
+        worksheet
+        for worksheet in workbook.worksheets
+        if _is_form_worksheet(worksheet.title)
+    ]
+    sections = [
+        (worksheet, start, end)
+        for worksheet in workbook.worksheets
+        for start, end in _form_section_ranges(worksheet)
+    ]
+    if form_sheets:
+        targets = []
+        for worksheet in form_sheets:
+            form_sections = _form_section_ranges(worksheet)
+            targets.extend(
+                (worksheet, start, end)
+                for start, end in (form_sections or [(1, worksheet.max_row)])
+            )
+        return targets
+    if sections:
+        return sections
+    return [
+        (worksheet, 1, worksheet.max_row)
+        for worksheet in workbook.worksheets
+        if worksheet.sheet_state == 'visible'
+        and not _is_other_section_title(worksheet.title)
+    ]
+
+
+def _worksheet_structure(workbook, worksheet: Worksheet) -> dict:
+    formulas = [
+        {
+            'cell': cell.coordinate,
+            'formula': cell.value,
+            'number_format': cell.number_format,
+        }
+        for cell in worksheet._cells.values()
+        if cell.data_type == 'f'
+    ]
+    validations = []
+    for validation in worksheet.data_validations.dataValidation:
+        options = []
+        if validation.type == 'list':
+            options = _resolve_list_formula(
+                workbook,
+                worksheet,
+                validation.formula1,
+                set(),
+            )
+        validations.append(
+            {
+                'type': validation.type,
+                'operator': validation.operator,
+                'formula1': validation.formula1,
+                'formula2': validation.formula2,
+                'ranges': sorted(str(value) for value in validation.sqref.ranges),
+                'allow_blank': validation.allow_blank,
+                'options': options,
+                'dependent': bool(
+                    validation.formula1
+                    and re.search(r'\b(?:INDIRECT|OFFSET)\s*\(', validation.formula1, re.I)
+                ),
+            }
+        )
+    conditional_formats = []
+    for cell_range, rules in worksheet.conditional_formatting._cf_rules.items():
+        conditional_formats.append(
+            {
+                'range': str(cell_range.sqref),
+                'rules': [
+                    {
+                        'type': rule.type,
+                        'operator': rule.operator,
+                        'formula': list(rule.formula or []),
+                    }
+                    for rule in rules
+                ],
+            }
+        )
+    names = [
+        {'name': name, 'formula': defined_name.attr_text}
+        for name, defined_name in workbook.defined_names.items()
+    ]
+    names.extend(
+        {'name': name, 'formula': defined_name.attr_text, 'scope': worksheet.title}
+        for name, defined_name in worksheet.defined_names.items()
+    )
+    images = [
+        {
+            'anchor': getattr(getattr(image, 'anchor', None), '_from', None).row
+            if getattr(getattr(image, 'anchor', None), '_from', None)
+            else None,
+            'format': image.format,
+        }
+        for image in worksheet._images
+    ]
+    comments = [
+        {
+            'cell': cell.coordinate,
+            'author': cell.comment.author,
+            'text': cell.comment.text,
+        }
+        for cell in worksheet._cells.values()
+        if cell.comment is not None
+    ]
+    return {
+        'sheet_state': worksheet.sheet_state,
+        'merged_ranges': sorted(str(value) for value in worksheet.merged_cells.ranges),
+        'data_validations': validations,
+        'conditional_formatting': conditional_formats,
+        'formulas': formulas,
+        'named_ranges': names,
+        'print_area': str(worksheet.print_area),
+        'print_title_rows': worksheet.print_title_rows,
+        'print_title_cols': worksheet.print_title_cols,
+        'sheet_protected': worksheet.protection.sheet,
+        'locked_cells': sum(
+            1
+            for cell in worksheet._cells.values()
+            if cell.protection.locked
+        ),
+        'images': images,
+        'comments': comments,
+        'tables': [
+            {'name': table.name, 'ref': table.ref}
+            for table in worksheet.tables.values()
+        ],
+        'header_footer': {
+            'odd_header': _header_footer_record(worksheet.oddHeader),
+            'odd_footer': _header_footer_record(worksheet.oddFooter),
+            'even_header': _header_footer_record(worksheet.evenHeader),
+            'even_footer': _header_footer_record(worksheet.evenFooter),
+            'first_header': _header_footer_record(worksheet.firstHeader),
+            'first_footer': _header_footer_record(worksheet.firstFooter),
+        },
+        'print_settings': {
+            'orientation': worksheet.page_setup.orientation,
+            'paper_size': worksheet.page_setup.paperSize,
+            'fit_to_width': worksheet.page_setup.fitToWidth,
+            'fit_to_height': worksheet.page_setup.fitToHeight,
+            'horizontal_centered': worksheet.print_options.horizontalCentered,
+            'vertical_centered': worksheet.print_options.verticalCentered,
+        },
+        'column_dimensions': {
+            key: {'width': value.width, 'hidden': value.hidden}
+            for key, value in worksheet.column_dimensions.items()
+            if value.width is not None or value.hidden
+        },
+        'row_dimensions': {
+            str(key): {'height': value.height, 'hidden': value.hidden}
+            for key, value in worksheet.row_dimensions.items()
+            if value.height is not None or value.hidden
+        },
+    }
+
+
+def _header_footer_record(section) -> dict:
+    return {
+        'left': section.left.text,
+        'center': section.center.text,
+        'right': section.right.text,
+    }
+
+
+def _workbook_structure(workbook) -> dict:
+    return {
+        'sheets': [
+            {'name': worksheet.title, 'state': worksheet.sheet_state}
+            for worksheet in workbook.worksheets
+        ],
+        'named_ranges': [
+            {'name': name, 'formula': defined_name.attr_text}
+            for name, defined_name in workbook.defined_names.items()
+        ],
+        'sheet_structures': {
+            worksheet.title: _worksheet_structure(workbook, worksheet)
+            for worksheet in workbook.worksheets
+        },
+        'calculation': {
+            'mode': workbook.calculation.calcMode,
+            'full_calc_on_load': workbook.calculation.fullCalcOnLoad,
+            'force_full_calc': workbook.calculation.forceFullCalc,
+        },
+    }
+
+
+def _xlsx_package_objects(file_path: Path) -> dict:
+    main_ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    rel_ns = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    package_rel_ns = 'http://schemas.openxmlformats.org/package/2006/relationships'
+    drawing_ns = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+    drawing_text_ns = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+    vml_ns = 'urn:schemas-microsoft-com:vml'
+    excel_ns = 'urn:schemas-microsoft-com:office:excel'
+
+    def part_path(base_part: str, target: str) -> str:
+        return posixpath.normpath(
+            target.lstrip('/')
+            if target.startswith('/')
+            else posixpath.join(posixpath.dirname(base_part), target)
+        )
+
+    with ZipFile(file_path) as package:
+        names = set(package.namelist())
+        workbook_root = etree.fromstring(package.read('xl/workbook.xml'))
+        workbook_rels = etree.fromstring(
+            package.read('xl/_rels/workbook.xml.rels')
+        )
+        relationships = {
+            relationship.get('Id'): relationship.get('Target')
+            for relationship in workbook_rels.findall(
+                f'{{{package_rel_ns}}}Relationship'
+            )
+        }
+        sheets = {}
+        for sheet in workbook_root.findall(f'.//{{{main_ns}}}sheet'):
+            sheet_name = sheet.get('name')
+            target = relationships.get(sheet.get(f'{{{rel_ns}}}id'))
+            if not target:
+                continue
+            sheet_part = (
+                target.lstrip('/')
+                if target.startswith('/')
+                else posixpath.normpath(posixpath.join('xl', target))
+            )
+            sheet_root = etree.fromstring(package.read(sheet_part))
+            controls = [
+                {
+                    'name': control.get('name'),
+                    'shape_id': control.get('shapeId'),
+                    'relationship_id': control.get(f'{{{rel_ns}}}id'),
+                }
+                for control in sheet_root.findall(f'.//{{{main_ns}}}control')
+            ]
+            drawing_textboxes = []
+            vml_objects = []
+            rels_path = f'{posixpath.dirname(sheet_part)}/_rels/{posixpath.basename(sheet_part)}.rels'
+            if rels_path in names:
+                sheet_rels = etree.fromstring(package.read(rels_path))
+                for relationship in sheet_rels.findall(
+                    f'{{{package_rel_ns}}}Relationship'
+                ):
+                    relationship_type = relationship.get('Type', '')
+                    target_path = part_path(
+                        sheet_part,
+                        relationship.get('Target', ''),
+                    )
+                    if relationship_type.endswith('/drawing') and target_path in names:
+                        drawing = etree.fromstring(package.read(target_path))
+                        for shape in drawing.findall(f'.//{{{drawing_ns}}}sp'):
+                            properties = shape.find(
+                                f'{{{drawing_ns}}}nvSpPr/{{{drawing_ns}}}cNvSpPr'
+                            )
+                            if properties is None or properties.get('txBox') != '1':
+                                continue
+                            anchor = shape.getparent()
+                            marker = anchor.find(f'{{{drawing_ns}}}from')
+                            end_marker = anchor.find(f'{{{drawing_ns}}}to')
+                            text_body = shape.find(f'{{{drawing_ns}}}txBody')
+                            drawing_textboxes.append(
+                                {
+                                    'name': shape.find(
+                                        f'{{{drawing_ns}}}nvSpPr/{{{drawing_ns}}}cNvPr'
+                                    ).get('name'),
+                                    'row': (
+                                        int(marker.find(f'{{{drawing_ns}}}row').text) + 1
+                                        if marker is not None
+                                        and marker.find(f'{{{drawing_ns}}}row') is not None
+                                        else None
+                                    ),
+                                    'column': (
+                                        int(marker.find(f'{{{drawing_ns}}}col').text) + 1
+                                        if marker is not None
+                                        and marker.find(f'{{{drawing_ns}}}col') is not None
+                                        else None
+                                    ),
+                                    'to_row': (
+                                        int(end_marker.find(f'{{{drawing_ns}}}row').text) + 1
+                                        if end_marker is not None
+                                        and end_marker.find(f'{{{drawing_ns}}}row') is not None
+                                        else None
+                                    ),
+                                    'to_column': (
+                                        int(end_marker.find(f'{{{drawing_ns}}}col').text) + 1
+                                        if end_marker is not None
+                                        and end_marker.find(f'{{{drawing_ns}}}col') is not None
+                                        else None
+                                    ),
+                                    'text': ''.join(
+                                        text.text or ''
+                                        for text in text_body.findall(
+                                            f'.//{{{drawing_text_ns}}}t'
+                                        )
+                                    )
+                                    if text_body is not None
+                                    else '',
+                                }
+                            )
+                    elif relationship_type.endswith('/vmlDrawing') and target_path in names:
+                        drawing = etree.fromstring(package.read(target_path))
+                        for shape in drawing.findall(f'.//{{{vml_ns}}}shape'):
+                            client_data = shape.find(f'{{{excel_ns}}}ClientData')
+                            if client_data is None:
+                                continue
+                            row = client_data.find(f'{{{excel_ns}}}Row')
+                            column = client_data.find(f'{{{excel_ns}}}Column')
+                            vml_objects.append(
+                                {
+                                    'id': shape.get('id'),
+                                    'object_type': client_data.get('ObjectType'),
+                                    'row': int(row.text) + 1 if row is not None and row.text else None,
+                                    'column': (
+                                        int(column.text) + 1
+                                        if column is not None and column.text
+                                        else None
+                                    ),
+                                }
+                            )
+            sheets[sheet_name] = {
+                'form_controls': controls,
+                'drawing_textboxes': drawing_textboxes,
+                'vml_objects': vml_objects,
+            }
+        return {
+            'sheets': sheets,
+            'activex_parts': sorted(
+                name for name in names if name.startswith('xl/activeX/')
+            ),
+            'ole_parts': sorted(
+                name for name in names if name.startswith('xl/embeddings/')
+            ),
+            'theme': _xlsx_theme(package, names),
+        }
+
+
+def _xlsx_theme(package: ZipFile, names: set[str]) -> dict | None:
+    theme_path = 'xl/theme/theme1.xml'
+    if theme_path not in names:
+        return None
+    root = etree.fromstring(package.read(theme_path))
+    drawing_ns = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+    color_scheme = root.find(f'.//{{{drawing_ns}}}clrScheme')
+    font_scheme = root.find(f'.//{{{drawing_ns}}}fontScheme')
+    colors = {}
+    if color_scheme is not None:
+        for color in list(color_scheme):
+            entry = next(iter(color), None)
+            if entry is not None:
+                colors[etree.QName(color).localname] = (
+                    entry.get('lastClr') or entry.get('val')
+                )
+    fonts = {}
+    if font_scheme is not None:
+        for font_type in ('majorFont', 'minorFont'):
+            font = font_scheme.find(f'{{{drawing_ns}}}{font_type}')
+            latin = (
+                font.find(f'{{{drawing_ns}}}latin')
+                if font is not None
+                else None
+            )
+            if latin is not None:
+                fonts[font_type] = latin.get('typeface')
+    return {
+        'name': color_scheme.get('name') if color_scheme is not None else None,
+        'colors': colors,
+        'fonts': fonts,
+    }
 
 
 def _normalized_section_title(value: str) -> str:
@@ -197,23 +630,38 @@ def _analyze_worksheet(
             for column_index in columns:
                 cell = worksheet.cell(row_index, column_index)
                 label = str(cell.value).strip()
-                input_type = _input_type_for_label(label)
                 prototype = worksheet.cell(row_index + 1, column_index)
+                validation = _validation_for_cell(worksheet, prototype.coordinate)
+                input_type = _infer_input_type(label, prototype, validation)
                 headers.append(
                     {
                         'key': f'column_{column_index}',
                         'label': label,
                         'column': column_index,
                         'cell': cell.coordinate,
+                        'prototype_cell': prototype.coordinate,
                         'editable': (
                             input_type != 'sequence'
                             and prototype.data_type != 'f'
                         ),
                         'input_type': input_type,
-                        'options': _list_validation_options(
+                        'options': field_options.get(
+                            f'column_{column_index}',
+                            (
+                                _list_validation_options(
+                                    workbook,
+                                    worksheet,
+                                    prototype.coordinate,
+                                )
+                                if validation and validation.type == 'list'
+                                else []
+                            ),
+                        ),
+                        'number_format': prototype.number_format,
+                        'validation': _validation_record(
                             workbook,
                             worksheet,
-                            prototype.coordinate,
+                            validation,
                         ),
                     }
                 )
@@ -232,29 +680,96 @@ def _analyze_worksheet(
         ),
         default=None,
     )
-    if not header_candidate:
-        return {
-            'sheet_name': worksheet.title,
-            'header_row': None,
-            'headers': [],
-            'fields': [],
-            'diagnostics': [],
-        }
-
-    header_row = header_candidate['header_row']
+    header_row = (
+        header_candidate['header_row']
+        if header_candidate
+        else end_row + 1
+    )
+    headers = header_candidate['headers'] if header_candidate else []
     fields = []
     seen_targets = set()
+    checkbox_groups = _checkbox_groups(
+        worksheet,
+        start_row,
+        end_row,
+        max_column,
+    )
+    for cell in sorted(worksheet._cells.values(), key=lambda value: (value.row, value.column)):
+        if not start_row <= cell.row <= end_row or not isinstance(cell.value, str):
+            continue
+        placeholder = _PLACEHOLDER_PATTERN.fullmatch(cell.value.strip())
+        if placeholder:
+            validation = _validation_for_cell(worksheet, cell.coordinate)
+            fields.append(
+                {
+                    'key': f'placeholder_{cell.coordinate}',
+                    'label': placeholder.group(1).strip().replace('_', ' ').capitalize(),
+                    'row': cell.row,
+                    'column': cell.column,
+                    'label_cell': cell.coordinate,
+                    'input_cell': cell.coordinate,
+                    'input_type': _infer_input_type(
+                        placeholder.group(1),
+                        cell,
+                        validation,
+                    ),
+                    'options': field_options.get(
+                        f'placeholder_{cell.coordinate}',
+                        _list_validation_options(
+                            workbook,
+                            worksheet,
+                            cell.coordinate,
+                        ),
+                    ),
+                    'number_format': cell.number_format,
+                    'validation': _validation_record(workbook, worksheet, validation),
+                    'source': 'placeholder',
+                    'confidence': 1.0,
+                    'included': True,
+                }
+            )
+            seen_targets.add(cell.coordinate)
+
+    for group in checkbox_groups:
+        key = f"checkbox_{group['cell']}"
+        fields.append(
+            {
+                'key': key,
+                'label': group['label'],
+                'row': group['row'],
+                'column': group['column'],
+                'label_cell': group['cell'],
+                'input_cell': group['cell'],
+                'input_type': 'select',
+                'options': field_options.get(
+                    key,
+                    [option['label'] for option in group['options']],
+                ),
+                'validation': None,
+                'number_format': worksheet[group['cell']].number_format,
+                'source': 'checkbox',
+                'checkbox_markers': group['options'],
+                'confidence': 0.9,
+                'included': True,
+            }
+        )
+        seen_targets.add(group['cell'])
+
     for row_index in range(start_row, header_row):
         for column_index in range(1, max_column + 1):
             cell = worksheet.cell(row_index, column_index)
             label = cell.value
-            if not isinstance(label, str) or not label.strip() or label.startswith('='):
-                continue
-            if not _is_document_input_label(label, row_index):
+            if (
+                not isinstance(label, str)
+                or not label.strip()
+                or label.startswith('=')
+                or _CHECKBOX_PATTERN.search(label)
+                or _PLACEHOLDER_PATTERN.fullmatch(label.strip())
+                or not _is_document_input_label(label, row_index)
+            ):
                 continue
 
-            label_right = _merged_right_edge(row_index, column_index, merged_ranges)
-            target_column = label_right + 1
+            target_column = _merged_right_edge(row_index, column_index, merged_ranges) + 1
             while target_column <= max_column:
                 target_cell = worksheet.cell(row_index, target_column)
                 target_anchor = _merged_anchor(row_index, target_column, merged_ranges)
@@ -264,42 +779,117 @@ def _analyze_worksheet(
                 if target_cell.value not in (None, '') and not include_existing_fields:
                     break
                 if target_cell.coordinate not in seen_targets:
+                    key = f'field_{cell.coordinate}'
+                    validation = _validation_for_cell(worksheet, target_cell.coordinate)
                     fields.append(
                         {
-                            'key': f'field_{cell.coordinate}',
+                            'key': key,
                             'label': label.strip().rstrip(':').strip(),
                             'row': row_index,
                             'column': target_column,
                             'label_cell': cell.coordinate,
                             'input_cell': target_cell.coordinate,
-                            'input_type': _input_type_for_label(label),
-                            'options': field_options.get(f'field_{cell.coordinate}', []),
+                            'input_type': _infer_input_type(label, target_cell, validation),
+                            'options': field_options.get(
+                                key,
+                                (
+                                    _list_validation_options(
+                                        workbook,
+                                        worksheet,
+                                        target_cell.coordinate,
+                                    )
+                                    if validation and validation.type == 'list'
+                                    else []
+                                ),
+                            ),
+                            'number_format': target_cell.number_format,
+                            'validation': _validation_record(
+                                workbook,
+                                worksheet,
+                                validation,
+                            ),
+                            'source': 'label',
+                            'confidence': (
+                                0.9 if _is_known_input_label(label) else 0.65
+                            ),
+                            'included': True,
                         }
                     )
                     seen_targets.add(target_cell.coordinate)
                 break
 
     diagnostics = []
-    footer_row = _find_total_row(worksheet, header_row, max_column, end_row)
-    max_items = footer_row - header_row - 1 if footer_row else None
+    footer_row = _find_total_row(worksheet, header_row, max_column, end_row) if headers else None
+    first_item_row = header_row + 1
+    max_items = footer_row - first_item_row if footer_row else None
+    if not headers:
+        diagnostics.append('Tidak ditemukan tabel berulang di area Form.')
     if not fields:
         diagnostics.append(
             'Tidak ditemukan pasangan label dan sel kosong sebelum tabel. '
             'Pastikan label informasi berada di atas tabel dan area isian kosong berada tepat di sebelah kanannya.'
         )
-    if not any(header['editable'] for header in header_candidate['headers']):
+    if headers and not any(header['editable'] for header in headers):
         diagnostics.append(
             'Semua kolom pada baris contoh berisi rumus. Pastikan baris item kosong pertama ada tepat di bawah header.'
         )
+    formula_cells = [
+        cell.coordinate
+        for cell in worksheet._cells.values()
+        if start_row <= cell.row <= end_row and cell.data_type == 'f'
+    ]
+    checkbox_cells = _checkbox_markers(worksheet, start_row, end_row, max_column)
+    mapped_checkbox_cells = {group['cell'] for group in checkbox_groups}
+    input_cells = {field['input_cell'] for field in fields}
+    input_cells.update(header['prototype_cell'] for header in headers)
+    unmapped_validations = [
+        validation
+        for validation in _worksheet_structure(workbook, worksheet)['data_validations']
+        if not any(
+            _range_contains(cell_range, input_cell)
+            for cell_range in validation['ranges']
+            for input_cell in input_cells
+        )
+    ]
 
     return {
         'sheet_name': worksheet.title,
         'header_row': header_row,
-        'headers': header_candidate['headers'],
+        'headers': headers,
         'fields': fields,
         'max_items': max_items,
         'max_column': max_column,
         'diagnostics': diagnostics,
+        'table': {
+            'header_row': header_row if headers else None,
+            'prototype_row': first_item_row if headers else None,
+            'total_row': footer_row,
+            'body_range': (
+                f'{worksheet.cell(first_item_row, 1).coordinate}:'
+                f'{worksheet.cell(footer_row - 1, max_column).coordinate}'
+                if footer_row and headers and footer_row > first_item_row
+                else None
+            ),
+            'formula_cells': formula_cells,
+        },
+        'checkboxes': checkbox_cells,
+        'unmapped_elements': [
+            {
+                'kind': 'data_validation',
+                'ranges': validation['ranges'],
+                'validation_type': validation['type'],
+                'message': 'Validasi data belum dipetakan ke field atau kolom tabel.',
+            }
+            for validation in unmapped_validations
+        ] + [
+            {
+                'kind': 'checkbox',
+                'cell': checkbox['cell'],
+                'message': 'Opsi kotak centang belum dipetakan ke field formulir.',
+            }
+            for checkbox in checkbox_cells
+            if checkbox['cell'] not in mapped_checkbox_cells
+        ],
     }
 
 
@@ -368,6 +958,156 @@ def _input_type_for_label(label: str) -> str:
     return 'text'
 
 
+def _is_known_input_label(label: str) -> bool:
+    normalized = re.sub(r'[^a-z0-9]+', ' ', label.casefold()).strip()
+    return normalized in {
+        'nama',
+        'nama karyawan',
+        'nama pemohon',
+        'employee name',
+        'tujuan',
+        'tujuan pengajuan',
+        'keperluan',
+        'keperluan pengajuan',
+        'purpose',
+        'application purpose',
+        'tgl pengajuan',
+        'tanggal pengajuan',
+        'tgl dibutuhkan',
+        'tanggal dibutuhkan',
+        'departemen',
+        'nama departemen',
+        'nama departemen business unit',
+        'business unit',
+        'department',
+        'tanggal',
+        'date',
+    }
+
+
+def _validation_for_cell(worksheet: Worksheet, cell_reference: str):
+    for validation in worksheet.data_validations.dataValidation:
+        if any(
+            _range_contains(cell_range.coord, cell_reference)
+            for cell_range in validation.sqref.ranges
+        ):
+            return validation
+    return None
+
+
+def _validation_record(workbook, worksheet: Worksheet, validation) -> dict | None:
+    if validation is None:
+        return None
+    dependent_options = (
+        _dependent_list_options(workbook, worksheet, validation.formula1)
+        if validation.type == 'list'
+        else {'parent_cell': None, 'options_by_parent': {}}
+    )
+    options = (
+        _resolve_list_formula(workbook, worksheet, validation.formula1, set())
+        if validation.type == 'list'
+        else []
+    )
+    if not options and dependent_options['options_by_parent']:
+        options = _unique_values(
+            option
+            for choices in dependent_options['options_by_parent'].values()
+            for option in choices
+        )
+    return {
+        'type': validation.type,
+        'operator': validation.operator,
+        'formula1': validation.formula1,
+        'formula2': validation.formula2,
+        'allow_blank': validation.allow_blank,
+        'options': options,
+        **dependent_options,
+        'dependent': bool(
+            validation.formula1
+            and re.search(r'\b(?:INDIRECT|OFFSET)\s*\(', validation.formula1, re.I)
+        ),
+    }
+
+
+def _infer_input_type(label: str, cell, validation) -> str:
+    if validation and validation.type == 'list':
+        return 'select'
+    if validation and validation.type == 'date':
+        return 'date'
+    if validation and validation.type in {'whole', 'decimal'}:
+        return 'number'
+    if is_date_format(cell.number_format):
+        return 'date'
+    return _input_type_for_label(label)
+
+
+def _checkbox_markers(
+    worksheet: Worksheet,
+    start_row: int,
+    end_row: int,
+    max_column: int,
+) -> list[dict]:
+    markers = []
+    for cell in worksheet._cells.values():
+        if (
+            start_row <= cell.row <= end_row
+            and cell.column <= max_column
+            and isinstance(cell.value, str)
+        ):
+            for match in _CHECKBOX_PATTERN.finditer(cell.value):
+                markers.append(
+                    {
+                        'cell': cell.coordinate,
+                        'marker': match.group(),
+                        'label': (
+                            cell.value[match.end():].strip(' :-')
+                            or cell.value[:match.start()].strip(' :-')
+                        ),
+                        'group': f'{worksheet.title}:row:{cell.row}',
+                        'confidence': 0.8,
+                    }
+                )
+    return markers
+
+
+def _checkbox_groups(
+    worksheet: Worksheet,
+    start_row: int,
+    end_row: int,
+    max_column: int,
+) -> list[dict]:
+    groups = []
+    for cell in worksheet._cells.values():
+        if (
+            not start_row <= cell.row <= end_row
+            or cell.column > max_column
+            or not isinstance(cell.value, str)
+        ):
+            continue
+        matches = list(_CHECKBOX_PATTERN.finditer(cell.value))
+        if len(matches) < 2:
+            continue
+        options = []
+        for index, match in enumerate(matches):
+            next_start = matches[index + 1].start() if index + 1 < len(matches) else len(cell.value)
+            label = cell.value[match.end():next_start].strip(' :-')
+            if label:
+                options.append({'marker': match.group(), 'label': label})
+        if len(options) < 2:
+            continue
+        group_label = cell.value[:matches[0].start()].strip(' :-')
+        groups.append(
+            {
+                'cell': cell.coordinate,
+                'row': cell.row,
+                'column': cell.column,
+                'label': group_label or 'Pilihan',
+                'options': options,
+            }
+        )
+    return groups
+
+
 def _list_validation_options(
     workbook,
     worksheet: Worksheet,
@@ -380,13 +1120,63 @@ def _list_validation_options(
             for cell_range in validation.sqref.ranges
         ):
             continue
-        return _resolve_list_formula(
+        options = _resolve_list_formula(
             workbook,
             worksheet,
             validation.formula1,
             seen_names or set(),
         )
+        if options:
+            return options
+        dependent = _dependent_list_options(
+            workbook,
+            worksheet,
+            validation.formula1,
+        )
+        return _unique_values(
+            option
+            for choices in dependent['options_by_parent'].values()
+            for option in choices
+        )
     return []
+
+
+def _dependent_list_options(
+    workbook,
+    worksheet: Worksheet,
+    formula: str | None,
+) -> dict:
+    if not formula or not re.search(r'\bINDIRECT\s*\(', formula, re.I):
+        return {'parent_cell': None, 'options_by_parent': {}}
+    parent_match = re.search(
+        r'\bINDIRECT\s*\(\s*\$?([A-Z]{1,3})\$?(\d+)\s*\)',
+        formula,
+        re.I,
+    )
+    parent_cell = (
+        f'{parent_match.group(1).upper()}{parent_match.group(2)}'
+        if parent_match
+        else None
+    )
+    named_ranges = {
+        name: defined_name.attr_text
+        for name, defined_name in workbook.defined_names.items()
+    }
+    named_ranges.update(
+        {
+            name: defined_name.attr_text
+            for name, defined_name in worksheet.defined_names.items()
+        }
+    )
+    options_by_parent = {}
+    for name in named_ranges:
+        options = _resolve_list_formula(workbook, worksheet, name, set())
+        if options:
+            options_by_parent[name] = options
+    return {
+        'parent_cell': parent_cell,
+        'options_by_parent': options_by_parent,
+    }
 
 
 def _resolve_list_formula(
@@ -497,10 +1287,17 @@ def _unique_values(values) -> list[str]:
 
 
 def _last_content_column(worksheet: Worksheet) -> int:
-    return max(
-        (cell.column for cell in worksheet._cells.values() if cell.value is not None),
-        default=1,
-    )
+    content_columns = [
+        cell.column
+        for cell in worksheet._cells.values()
+        if cell.value is not None
+    ]
+    validation_columns = [
+        range_boundaries(cell_range.coord)[2]
+        for validation in worksheet.data_validations.dataValidation
+        for cell_range in validation.sqref.ranges
+    ]
+    return max([*content_columns, *validation_columns], default=1)
 
 
 def _find_total_row(
@@ -518,7 +1315,11 @@ def _find_total_row(
     return None
 
 
-def extract_spreadsheet_data(file_path: Path, analysis: dict) -> dict:
+def extract_spreadsheet_data(
+    file_path: Path,
+    analysis: dict,
+    configured_custom_fields: list[dict] | None = None,
+) -> dict:
     workbook = load_workbook(file_path, data_only=False)
     try:
         if analysis['sheet_name'] not in workbook.sheetnames:
@@ -567,6 +1368,16 @@ def extract_spreadsheet_data(file_path: Path, analysis: dict) -> dict:
                         'value': _serialize_cell_value(worksheet[cell].value),
                     }
                 )
+        elif configured_custom_fields:
+            custom_fields = [
+                {
+                    **field,
+                    'value': _serialize_cell_value(
+                        worksheet[field['cell']].value
+                    ),
+                }
+                for field in configured_custom_fields
+            ]
         return {'fields': fields, 'items': items, 'custom_fields': custom_fields}
     finally:
         workbook.close()
@@ -607,10 +1418,6 @@ def generate_spreadsheet(
     if not isinstance(fields, dict) or not isinstance(items, list) or not items:
         raise ValueError('Isi data dasar dan setidaknya satu baris item sebelum membuat dokumen.')
 
-    max_items = analysis.get('max_items')
-    if max_items is not None and len(items) > max_items:
-        raise ValueError(f'Template ini hanya menyediakan ruang untuk {max_items} baris item.')
-
     if custom_fields is None:
         custom_fields = []
     if not isinstance(custom_fields, list):
@@ -621,46 +1428,101 @@ def generate_spreadsheet(
         workbook.close()
         raise ValueError('Sheet template tidak ditemukan.')
 
-    worksheet = workbook[analysis['sheet_name']]
-    header_row = analysis['header_row']
-    first_item_row = header_row + 1
-    prototype_row = first_item_row if first_item_row <= worksheet.max_row else None
-    max_column = analysis.get('max_column', worksheet.max_column)
-    columns = {
-        header['key']: header['column']
-        for header in analysis['headers']
-        if header['editable']
-    }
-
     try:
-        existing_custom_fields = _read_custom_field_metadata(workbook)
-        allowed_existing_cells = {field['cell'] for field in existing_custom_fields}
-        occupied_cells = {
-            field['input_cell'] for field in analysis['fields']
-        } | {
-            worksheet.cell(header_row, header['column']).coordinate
-            for header in analysis['headers']
-        }
-        occupied_cells.update(
-            worksheet.cell(row_index, header['column']).coordinate
-            for row_index in range(first_item_row, first_item_row + (max_items or len(items)))
-            for header in analysis['headers']
-        )
+        updates: dict[str, dict[str, object]] = {}
+        row_insertions = {}
         seen_custom_cells = set()
         seen_custom_keys = set()
-        normalized_custom_fields = []
         if len(custom_fields) > 40:
             raise ValueError('Maksimal 40 informasi tambahan dapat ditambahkan.')
 
         for field in analysis['fields']:
-            _set_input_value(
-                worksheet.cell(field['row'], field['column']),
-                '' if field['key'] in analysis.get('hidden_fields', []) else fields.get(field['key']),
-                field.get('input_type', 'text'),
+            worksheet = workbook[analysis['sheet_name']]
+            input_cell = field.get('input_cell')
+            if not input_cell:
+                input_cell = worksheet.cell(field['row'], field['column']).coordinate
+            target_cell = worksheet[input_cell]
+            input_value = (
+                ''
+                if field.get('included') is False
+                or field['key'] in analysis.get('hidden_fields', [])
+                else fields.get(field['key'])
+            )
+            if field.get('source') == 'checkbox':
+                target_cell.value = _render_checkbox_selection(
+                    target_cell.value,
+                    input_value,
+                    field.get('options', []),
+                    field.get('checkbox_markers', []),
+                )
+                target_cell.data_type = 's'
+            else:
+                _set_input_value(
+                    target_cell,
+                    input_value,
+                    field.get('input_type', 'text'),
+                )
+            updates.setdefault(analysis['sheet_name'], {})[input_cell] = _output_cell_value(
+                target_cell
             )
 
-        for field in existing_custom_fields:
-            worksheet[field['cell']].value = None
+        worksheet = workbook[analysis['sheet_name']]
+        header_row = analysis.get('header_row')
+        headers = analysis.get('headers', [])
+        if headers and header_row is None:
+            raise ValueError('Baris header tabel pada template tidak valid.')
+        first_item_row = header_row + 1 if header_row is not None else None
+        prototype_row = first_item_row if first_item_row and first_item_row <= worksheet.max_row else None
+        columns = {
+            header['key']: header['column']
+            for header in headers
+            if header.get('editable')
+        }
+        table_info = analysis.get('table') or {}
+        total_row = table_info.get('total_row')
+        capacity = (
+            max(0, total_row - first_item_row)
+            if total_row and first_item_row
+            else max(1, worksheet.max_row - first_item_row + 1)
+            if first_item_row
+            else 0
+        )
+        if headers:
+            extra_rows = max(0, len(items) - capacity)
+            insertion_at = total_row or worksheet.max_row + 1
+            if max(
+                worksheet.max_row + extra_rows,
+                first_item_row + len(items) - 1,
+            ) > 1_048_576:
+                raise ValueError('Jumlah baris melebihi batas maksimum Excel.')
+            row_insertions[analysis['sheet_name']] = {
+                'sheet_name': analysis['sheet_name'],
+                'at': insertion_at,
+                'count': extra_rows,
+                'prototype_row': prototype_row,
+                'start_column': min(header['column'] for header in headers),
+                'end_column': max(header['column'] for header in headers),
+                'copy_rows': [
+                    first_item_row + item_index
+                    for item_index in range(1, len(items))
+                ],
+            }
+
+        if headers and first_item_row:
+            for row_index in range(first_item_row, first_item_row + capacity):
+                for header in headers:
+                    if header['input_type'] == 'sequence' or header.get('editable'):
+                        cell = worksheet.cell(row_index, header['column'])
+                        cell.value = None
+                        updates.setdefault(analysis['sheet_name'], {})[cell.coordinate] = None
+
+        for field in analysis['fields']:
+            input_cell = field.get('input_cell')
+            if not input_cell:
+                input_cell = worksheet.cell(field['row'], field['column']).coordinate
+            updates.setdefault(analysis['sheet_name'], {})[input_cell] = _output_cell_value(
+                worksheet[input_cell]
+            )
 
         for index, field in enumerate(custom_fields, start=1):
             if not isinstance(field, dict):
@@ -686,9 +1548,11 @@ def generate_spreadsheet(
             target_cell = worksheet.cell(target_row, target_column)
             if target_cell.coordinate in seen_custom_cells:
                 raise ValueError(f'Alamat sel {cell_reference} dipakai lebih dari satu field.')
-            if target_cell.coordinate in occupied_cells:
-                raise ValueError(f'Sel {cell_reference} berbenturan dengan bagian template lain.')
-            if target_cell.value not in (None, '') and target_cell.coordinate not in allowed_existing_cells:
+            if target_cell.value not in (None, '') and not (
+                target_cell.coordinate in {
+                    field.get('cell') for field in _read_custom_field_metadata(workbook)
+                }
+            ):
                 raise ValueError(
                     f'Sel {cell_reference} sudah berisi data. Pilih sel kosong pada template.'
                 )
@@ -699,58 +1563,58 @@ def generate_spreadsheet(
                     )
 
             _set_input_value(target_cell, field.get('value'), input_type)
-            normalized_custom_fields.append(
-                {
-                    'key': key,
-                    'label': label,
-                    'cell': target_cell.coordinate,
-                    'input_type': input_type,
-                }
+            updates.setdefault(analysis['sheet_name'], {})[target_cell.coordinate] = (
+                _output_cell_value(target_cell)
             )
             seen_custom_cells.add(target_cell.coordinate)
             seen_custom_keys.add(key)
-
-        if max_items is not None:
-            for row_index in range(first_item_row, first_item_row + max_items):
-                for header in analysis['headers']:
-                    if header['input_type'] == 'sequence':
-                        worksheet.cell(row_index, header['column']).value = None
-                    elif header['editable']:
-                        worksheet.cell(row_index, header['column']).value = None
 
         for item_index, item in enumerate(items):
             if not isinstance(item, dict):
                 raise ValueError('Format data item tidak valid.')
 
+            if not headers:
+                break
             row_index = first_item_row + item_index
-            if item_index and prototype_row is not None:
-                _copy_prototype_row(worksheet, prototype_row, row_index, max_column)
-
-            for header in analysis['headers']:
+            for header in headers:
                 if header['input_type'] == 'sequence':
-                    worksheet.cell(row_index, header['column']).value = item_index + 1
+                    cell_reference = worksheet.cell(
+                        row_index,
+                        header['column'],
+                    ).coordinate
+                    updates.setdefault(analysis['sheet_name'], {})[
+                        cell_reference
+                    ] = item_index + 1
             for key, column_index in columns.items():
-                header = next(header for header in analysis['headers'] if header['key'] == key)
+                header = next(header for header in headers if header['key'] == key)
+                target_cell = worksheet.cell(row_index, column_index)
+                if isinstance(target_cell, MergedCell):
+                    target_cell = Cell(
+                        worksheet,
+                        row=row_index,
+                        column=column_index,
+                    )
+                    if prototype_row:
+                        target_cell.number_format = worksheet.cell(
+                            prototype_row,
+                            column_index,
+                        ).number_format
                 _set_input_value(
-                    worksheet.cell(row_index, column_index),
+                    target_cell,
                     item.get(key),
                     header.get('input_type', 'text'),
                 )
+                updates.setdefault(analysis['sheet_name'], {})[
+                    target_cell.coordinate
+                ] = _output_cell_value(target_cell)
 
-        workbook.calculation.fullCalcOnLoad = True
-        workbook.calculation.forceFullCalc = True
-        workbook.calculation.calcMode = 'auto'
-        if '_DocuFill' in workbook.sheetnames:
-            del workbook['_DocuFill']
-        if normalized_custom_fields:
-            metadata = workbook.create_sheet('_DocuFill')
-            metadata.sheet_state = 'hidden'
-            metadata.append(['key', 'label', 'cell', 'input_type'])
-            for field in normalized_custom_fields:
-                metadata.append(
-                    [field['key'], field['label'], field['cell'], field['input_type']]
-                )
-        workbook.save(output_path)
+        write_spreadsheet_package(
+            template_path,
+            output_path,
+            updates,
+            row_insertions,
+            workbook.epoch,
+        )
     finally:
         workbook.close()
 
@@ -767,27 +1631,60 @@ def _read_custom_field_metadata(workbook) -> list[dict]:
     ]
 
 
-def _copy_prototype_row(
-    worksheet: Worksheet,
-    source_row: int,
-    target_row: int,
-    max_column: int,
-) -> None:
-    worksheet.row_dimensions[target_row].height = worksheet.row_dimensions[source_row].height
-    for column_index in range(1, max_column + 1):
-        source = worksheet.cell(source_row, column_index)
-        target = worksheet.cell(target_row, column_index)
-        if source.has_style:
-            target._style = copy(source._style)
-        if source.number_format:
-            target.number_format = source.number_format
-        if source.value and isinstance(source.value, str) and source.value.startswith('='):
-            try:
-                target.value = Translator(source.value, origin=source.coordinate).translate_formula(
-                    target.coordinate
-                )
-            except ValueError:
-                target.value = source.value
+def _output_cell_value(cell):
+    value = cell.value
+    if isinstance(value, date) and not is_date_format(cell.number_format):
+        return value.isoformat()
+    return value
+
+
+def _render_checkbox_selection(
+    original_value,
+    selected_value,
+    options: list[str],
+    checkbox_markers: list[dict],
+) -> str:
+    if not isinstance(original_value, str):
+        raise ValueError('Isi template kotak centang tidak valid.')
+    selected_index = None
+    if selected_value not in (None, ''):
+        selected_index = next(
+            (
+                index
+                for index, option in enumerate(options)
+                if option.casefold() == str(selected_value).strip().casefold()
+            ),
+            None,
+        )
+        if selected_index is None:
+            raise ValueError('Nilai kotak centang harus sesuai salah satu opsi.')
+
+    match_index = 0
+
+    def replace_marker(match):
+        nonlocal match_index
+        marker = match.group()
+        option_index = match_index
+        match_index += 1
+        if option_index >= len(checkbox_markers):
+            return marker
+        if marker.startswith('['):
+            checked_marker = '[X]' if 'X' in marker else '[x]'
+            empty_marker = '[ ]'
+        elif marker in {'□', '■'}:
+            checked_marker, empty_marker = '■', '□'
+        elif marker in {'☐', '☑', '☒'}:
+            checked_marker = '☑' if marker == '☑' else '☒'
+            empty_marker = '☐'
+        else:
+            return marker
+        return (
+            checked_marker
+            if selected_index == option_index
+            else empty_marker
+        )
+
+    return _CHECKBOX_PATTERN.sub(replace_marker, original_value)
 
 
 def _set_input_value(cell, value, input_type: str = 'text') -> None:
@@ -796,7 +1693,9 @@ def _set_input_value(cell, value, input_type: str = 'text') -> None:
         return
     if input_type == 'date':
         try:
+            number_format = cell.number_format
             cell.value = date.fromisoformat(str(value))
+            cell.number_format = number_format
         except ValueError as error:
             raise ValueError('Tanggal harus valid dan menggunakan format YYYY-MM-DD.') from error
         return

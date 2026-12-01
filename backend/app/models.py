@@ -28,6 +28,7 @@ class Template(Base):
     custom_fields = Column(Text, nullable=False, default='[]')
     field_options = Column(Text, nullable=False, default='{}')
     hidden_fields = Column(Text, nullable=False, default='[]')
+    analysis_json = Column(Text, nullable=False, default='{}')
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     category = relationship('Category', back_populates='templates')
@@ -48,6 +49,7 @@ class DocumentRecord(Base):
     file_path = Column(String(255), nullable=True)
     folder_name = Column(String(120), nullable=True)
     template_id = Column(Integer, ForeignKey('templates.id'), nullable=True)
+    form_config = Column(Text, nullable=False, default='{}')
 
     template = relationship('Template', back_populates='documents')
 

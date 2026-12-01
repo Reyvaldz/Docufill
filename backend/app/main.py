@@ -102,6 +102,11 @@ def startup_event() -> None:
             connection.execute(
                 text("ALTER TABLE templates ADD COLUMN hidden_fields TEXT NOT NULL DEFAULT '[]'")
             )
+    if 'analysis_json' not in template_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE templates ADD COLUMN analysis_json TEXT NOT NULL DEFAULT '{}'")
+            )
     email_template_columns = {
         column['name'] for column in inspect(engine).get_columns('email_templates')
     }
@@ -117,6 +122,11 @@ def startup_event() -> None:
     if 'folder_name' not in document_columns:
         with engine.begin() as connection:
             connection.execute(text('ALTER TABLE documents ADD COLUMN folder_name VARCHAR(120)'))
+    if 'form_config' not in document_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE documents ADD COLUMN form_config TEXT NOT NULL DEFAULT '{}'")
+            )
     seed_database(SessionLocal())
 
 
@@ -190,8 +200,19 @@ async def upload_template(
     if Path(safe_name).suffix.lower() not in {'.xlsx', '.docx'}:
         raise HTTPException(status_code=415, detail='Template harus berupa file .xlsx atau .docx')
     target_path = TEMPLATE_DIR / safe_name
-    with target_path.open('wb') as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    temporary_path = TEMPLATE_DIR / f'.{uuid.uuid4().hex}{Path(safe_name).suffix.lower()}'
+    analysis = {}
+    try:
+        with temporary_path.open('wb') as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        if Path(safe_name).suffix.lower() == '.xlsx':
+            analysis = analyze_spreadsheet(temporary_path)
+        temporary_path.replace(target_path)
+    except (OSError, ValueError, InvalidFileException, BadZipFile) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
 
     template = Template(
         name=name,
@@ -200,6 +221,7 @@ async def upload_template(
         status='active',
         version=version,
         file_name=safe_name,
+        analysis_json=json.dumps(analysis, ensure_ascii=False),
     )
     db.add(template)
     db.commit()
@@ -211,6 +233,10 @@ async def upload_template(
         'category_id': template.category_id,
         'file_name': template.file_name,
         'version': template.version,
+        'analysis': analysis,
+        'custom_fields': [],
+        'field_options': {},
+        'hidden_fields': [],
     }
 
 
@@ -248,6 +274,52 @@ def _normalize_hidden_fields(hidden_fields: list, allowed_keys: set[str]) -> lis
     return list(dict.fromkeys(hidden_fields))
 
 
+def _apply_review_analysis(analysis: dict, review: dict) -> dict:
+    if not isinstance(review, dict):
+        raise ValueError('Struktur hasil review template tidak valid.')
+    result = json.loads(json.dumps(analysis))
+    for collection_name in ('fields', 'headers'):
+        original = {
+            field['key']: field
+            for field in result.get(collection_name, [])
+        }
+        submitted = review.get(collection_name, [])
+        if not isinstance(submitted, list) or {
+            field.get('key') for field in submitted if isinstance(field, dict)
+        } != set(original) or len(submitted) != len(original):
+            raise ValueError(f'Daftar {collection_name} hasil review tidak sesuai analisis.')
+        for field in submitted:
+            if not isinstance(field, dict):
+                raise ValueError(f'Data {collection_name} hasil review tidak valid.')
+            key = field['key']
+            label = str(field.get('label', '')).strip()
+            input_type = field.get('input_type', original[key].get('input_type', 'text'))
+            if not label or len(label) > 200:
+                raise ValueError(f'Label {collection_name} harus berisi 1-200 karakter.')
+            allowed_types = {'text', 'date', 'number', 'select', 'checkbox', 'sequence'}
+            if input_type not in allowed_types:
+                raise ValueError(f'Tipe input tidak valid untuk {label}.')
+            original[key]['label'] = label
+            original[key]['input_type'] = input_type
+        primary_sheet = result.get('sheet_name')
+        for sheet_analysis in result.get('sheets', []):
+            if sheet_analysis.get('sheet_name') == primary_sheet:
+                sheet_fields = {
+                    field['key']: field
+                    for field in sheet_analysis.get(collection_name, [])
+                }
+                for field in submitted:
+                    location_key = 'input_cell' if collection_name == 'fields' else 'cell'
+                    if (
+                        field['key'] in sheet_fields
+                        and sheet_fields[field['key']].get(location_key)
+                        == original[field['key']].get(location_key)
+                    ):
+                        sheet_fields[field['key']]['label'] = original[field['key']]['label']
+                        sheet_fields[field['key']]['input_type'] = original[field['key']]['input_type']
+    return result
+
+
 @app.patch('/api/templates/{template_id}')
 def update_template_fields(template_id: int, payload: dict, db: Session = Depends(get_db)) -> dict:
     template = db.query(Template).filter(Template.id == template_id).first()
@@ -273,7 +345,10 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
         raise HTTPException(status_code=404, detail='Template file not found')
 
     try:
-        analysis = analyze_spreadsheet(template_path)
+        analysis = _load_template_analysis(template, template_path)
+        review_analysis = payload.get('review_analysis')
+        if review_analysis is not None:
+            analysis = _apply_review_analysis(analysis, review_analysis)
         with tempfile.TemporaryDirectory() as temp_dir:
             validation_path = Path(temp_dir) / 'template-validation.xlsx'
             generate_spreadsheet(
@@ -295,7 +370,11 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
         ]
         allowed_option_keys = {
             field['key']
-            for field in [*analysis['fields'], *normalized_fields]
+            for field in [
+                *analysis['fields'],
+                *analysis['headers'],
+                *normalized_fields,
+            ]
         }
         normalized_options = _normalize_field_options(
             field_options,
@@ -311,6 +390,7 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
     template.custom_fields = json.dumps(normalized_fields, ensure_ascii=False)
     template.field_options = json.dumps(normalized_options, ensure_ascii=False)
     template.hidden_fields = json.dumps(normalized_hidden_fields, ensure_ascii=False)
+    template.analysis_json = json.dumps(analysis, ensure_ascii=False)
     db.commit()
     return {
         'id': template.id,
@@ -355,15 +435,32 @@ def analyze_template(template_id: int, db: Session = Depends(get_db)) -> dict:
         raise HTTPException(status_code=404, detail='Template file not found')
 
     try:
-        analysis = analyze_spreadsheet(
-            template_path,
-            custom_fields=json.loads(template.custom_fields or '[]'),
-            field_options=json.loads(template.field_options or '{}'),
-            hidden_fields=json.loads(template.hidden_fields or '[]'),
-        )
+        analysis = _load_template_analysis(template, template_path)
         return analysis
     except (OSError, ValueError, InvalidFileException, BadZipFile) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _load_template_analysis(template: Template, template_path: Path) -> dict:
+    analysis = json.loads(template.analysis_json or '{}')
+    if not isinstance(analysis, dict) or analysis.get('version') != 2:
+        analysis = analyze_spreadsheet(template_path)
+        template.analysis_json = json.dumps(analysis, ensure_ascii=False)
+
+    field_options = json.loads(template.field_options or '{}')
+    hidden_fields = json.loads(template.hidden_fields or '[]')
+    custom_fields = json.loads(template.custom_fields or '[]')
+    analysis['custom_fields'] = [
+        {**field, 'options': field_options.get(field['key'], [])}
+        for field in custom_fields
+    ]
+    analysis['field_options'] = field_options
+    analysis['hidden_fields'] = hidden_fields
+    for sheet_analysis in [analysis, *analysis.get('sheets', [])]:
+        for field in [*sheet_analysis.get('fields', []), *sheet_analysis.get('headers', [])]:
+            if field['key'] in field_options:
+                field['options'] = field_options[field['key']]
+    return analysis
 
 
 @app.get('/api/documents')
@@ -460,15 +557,16 @@ def _spreadsheet_document_source(document: DocumentRecord, db: Session):
         if candidate.is_relative_to(TEMPLATE_DIR.resolve()) and candidate.is_file():
             source_path = candidate
 
-    custom_fields = json.loads(template.custom_fields or '[]') if template else None
-    field_options = json.loads(template.field_options or '{}') if template else None
-    analysis = analyze_spreadsheet(
-        source_path,
-        include_existing_fields=source_path == output_path,
-        custom_fields=custom_fields,
-        field_options=field_options,
-        hidden_fields=json.loads(template.hidden_fields or '[]') if template else None,
-    )
+    saved_form_config = json.loads(document.form_config or '{}')
+    analysis = saved_form_config.get('analysis')
+    if not isinstance(analysis, dict) or analysis.get('version') != 2:
+        if template:
+            analysis = _load_template_analysis(template, source_path)
+        else:
+            analysis = analyze_spreadsheet(
+                source_path,
+                include_existing_fields=source_path == output_path,
+            )
     data = extract_spreadsheet_data(output_path, analysis)
     if analysis.get('custom_fields'):
         configured_options = {
@@ -537,6 +635,7 @@ def update_document(document_id: int, payload: dict, db: Session = Depends(get_d
         raise HTTPException(status_code=422, detail=str(error)) from error
 
     document.name = str(payload.get('name') or document.name)
+    document.form_config = json.dumps({'analysis': analysis}, ensure_ascii=False)
     db.commit()
     return {
         'id': document.id,
@@ -570,6 +669,7 @@ def copy_document(document_id: int, payload: dict, db: Session = Depends(get_db)
         status='generated',
         file_path=f'/api/files/{generated_name}',
         template_id=template.id if template else None,
+        form_config=json.dumps({'analysis': analysis}, ensure_ascii=False),
     )
     db.add(copied_document)
     db.commit()
@@ -642,10 +742,7 @@ def generate_document(payload: dict, db: Session = Depends(get_db)) -> dict:
         if not template_path.is_relative_to(TEMPLATE_DIR.resolve()) or not template_path.is_file():
             raise HTTPException(status_code=404, detail='Template file not found')
         try:
-            analysis = analyze_spreadsheet(
-                template_path,
-                hidden_fields=json.loads(template_row.hidden_fields or '[]'),
-            )
+            analysis = _load_template_analysis(template_row, template_path)
             generated_name = f'{uuid.uuid4().hex}.xlsx'
             output_path = GENERATED_DIR / generated_name
             generate_spreadsheet(
@@ -684,6 +781,7 @@ def generate_document(payload: dict, db: Session = Depends(get_db)) -> dict:
             status='generated',
             file_path=f'/api/files/{generated_name}',
             template_id=template_row.id,
+            form_config=json.dumps({'analysis': analysis}, ensure_ascii=False),
         )
         db.add(document_record)
         db.commit()

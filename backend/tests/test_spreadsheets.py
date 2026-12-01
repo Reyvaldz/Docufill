@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -16,6 +17,221 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class AnalyzeSpreadsheetTests(unittest.TestCase):
+    def test_complex_fixture_analysis_covers_form_options_and_hidden_sheet(self):
+        sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
+
+        analysis = analyze_spreadsheet(sample_path)
+
+        fields = {field['label']: field for field in analysis['fields']}
+        headers = {header['label']: header for header in analysis['headers']}
+        self.assertEqual('Form', analysis['sheet_name'])
+        self.assertEqual('B2', fields['Employee name']['input_cell'])
+        self.assertEqual('placeholder', fields['Employee name']['source'])
+        self.assertEqual(
+            ['Finance', 'Operations', 'Legal'],
+            fields['Departemen']['options'],
+        )
+        self.assertEqual(
+            ['Normal', 'Urgent', 'Deferred'],
+            fields['Prioritas']['options'],
+        )
+        self.assertTrue(fields['Subdepartemen']['validation']['dependent'])
+        self.assertEqual(
+            'B3',
+            fields['Subdepartemen']['validation']['parent_cell'],
+        )
+        self.assertEqual(
+            ['Accounting', 'Payroll'],
+            fields['Subdepartemen']['validation']['options_by_parent']['Finance'],
+        )
+        self.assertEqual(
+            ['Travel', 'Meals', 'Supplies'],
+            headers['Kategori']['options'],
+        )
+        self.assertIn('A6', [checkbox['cell'] for checkbox in analysis['checkboxes']])
+        self.assertEqual(
+            [
+                {'name': 'Form', 'state': 'visible'},
+                {'name': 'Choices', 'state': 'hidden'},
+                {'name': 'Summary', 'state': 'visible'},
+            ],
+            analysis['workbook']['sheets'],
+        )
+        self.assertEqual(
+            'hidden',
+            analysis['workbook']['sheet_structures']['Choices']['sheet_state'],
+        )
+        self.assertEqual(
+            'Synthetic text box fidelity check',
+            analysis['workbook']['package_objects']['sheets']['Form']
+            ['drawing_textboxes'][0]['text'],
+        )
+        self.assertIn(
+            'drawing_textbox',
+            [element['kind'] for element in analysis['unmapped_elements']],
+        )
+        self.assertIn('A1:E1', analysis['structure']['merged_ranges'])
+        self.assertEqual("'Form'!$A$1:$H$11", analysis['structure']['print_area'])
+
+    def test_complex_fixture_generation_preserves_non_value_structure(self):
+        sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
+        analysis = analyze_spreadsheet(sample_path)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / 'round-trip.xlsx'
+            generate_spreadsheet(sample_path, output_path, analysis, {}, [{}])
+
+            with ZipFile(sample_path) as source_package, ZipFile(output_path) as output_package:
+                self.assertEqual(
+                    set(source_package.namelist()),
+                    set(output_package.namelist()),
+                )
+                for part_name in source_package.namelist():
+                    if part_name not in {
+                        'xl/workbook.xml',
+                        'xl/worksheets/sheet1.xml',
+                    }:
+                        self.assertEqual(
+                            source_package.read(part_name),
+                            output_package.read(part_name),
+                            part_name,
+                        )
+
+            source = load_workbook(sample_path)
+            generated = load_workbook(output_path)
+            try:
+                source_form = source['Form']
+                generated_form = generated['Form']
+                self.assertEqual(
+                    set(source.sheetnames),
+                    set(generated.sheetnames),
+                )
+                self.assertEqual(source_form.sheet_state, generated_form.sheet_state)
+                self.assertEqual(
+                    sorted(str(value) for value in source_form.merged_cells.ranges),
+                    sorted(str(value) for value in generated_form.merged_cells.ranges),
+                )
+                self.assertEqual(
+                    [str(value.sqref) for value in source_form.data_validations.dataValidation],
+                    [str(value.sqref) for value in generated_form.data_validations.dataValidation],
+                )
+                self.assertEqual(
+                    [str(value) for value in source_form.conditional_formatting],
+                    [str(value) for value in generated_form.conditional_formatting],
+                )
+                self.assertEqual(
+                    set(source.defined_names),
+                    set(generated.defined_names),
+                )
+                self.assertEqual(str(source_form.print_area), str(generated_form.print_area))
+                self.assertEqual(source_form.protection.sheet, generated_form.protection.sheet)
+                self.assertEqual(source_form.column_dimensions['A'].width, generated_form.column_dimensions['A'].width)
+                self.assertEqual(source_form.row_dimensions[10].height, generated_form.row_dimensions[10].height)
+                self.assertEqual(len(source_form._images), len(generated_form._images))
+                self.assertEqual(source_form['A1'].comment.text, generated_form['A1'].comment.text)
+                self.assertEqual(
+                    source_form.tables['Items'].ref,
+                    generated_form.tables['Items'].ref,
+                )
+                self.assertEqual(
+                    source_form.oddHeader.center.text,
+                    generated_form.oddHeader.center.text,
+                )
+                self.assertEqual(
+                    source_form.oddFooter.right.text,
+                    generated_form.oddFooter.right.text,
+                )
+                self.assertEqual(source_form['A1'].style_id, generated_form['A1'].style_id)
+            finally:
+                source.close()
+                generated.close()
+
+    def test_dynamic_rows_extend_totals_and_data_validation(self):
+        sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
+        analysis = analyze_spreadsheet(sample_path)
+        values = {field['key']: '' for field in analysis['fields']}
+        checkbox_field = next(field for field in analysis['fields'] if field['source'] == 'checkbox')
+        values[checkbox_field['key']] = 'Ya'
+        date_field = next(field for field in analysis['fields'] if field['label'] == 'Tanggal')
+        values[date_field['key']] = '2026-03-08'
+        items = [
+            {
+                'column_1': 'Train',
+                'column_2': '2',
+                'column_3': 'Travel',
+                'column_4': '125',
+            },
+            {
+                'column_1': 'Lunch',
+                'column_2': '3',
+                'column_3': 'Meals',
+                'column_4': '20',
+            },
+            {
+                'column_1': 'Paper',
+                'column_2': '1',
+                'column_3': 'Supplies',
+                'column_4': '5',
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / 'dynamic.xlsx'
+            generate_spreadsheet(sample_path, output_path, analysis, values, items)
+            workbook = load_workbook(output_path, data_only=False)
+            try:
+                worksheet = workbook['Form']
+                self.assertEqual('Persetujuan: ☒ Ya  ☐ Tidak', worksheet['A6'].value)
+                self.assertEqual('2026-03-08', worksheet['B4'].value.strftime('%Y-%m-%d'))
+                source_workbook = load_workbook(sample_path, data_only=False)
+                try:
+                    self.assertEqual(
+                        source_workbook['Form']['B4'].style_id,
+                        worksheet['B4'].style_id,
+                    )
+                finally:
+                    source_workbook.close()
+                self.assertEqual('Train', worksheet['A10'].value)
+                self.assertEqual('Lunch', worksheet['A11'].value)
+                self.assertEqual('Paper', worksheet['A12'].value)
+                self.assertEqual('=B10*D10', worksheet['E10'].value)
+                self.assertEqual('=B11*D11', worksheet['E11'].value)
+                self.assertEqual('=B12*D12', worksheet['E12'].value)
+                self.assertEqual('=SUM(E10:E12)', worksheet['E13'].value)
+                self.assertIn('A13:B13', [
+                    str(value) for value in worksheet.merged_cells.ranges
+                ])
+                self.assertIn('C10:C12', [
+                    str(value.sqref)
+                    for value in worksheet.data_validations.dataValidation
+                ])
+                self.assertEqual("'Form'!$A$1:$H$13", str(worksheet.print_area))
+                self.assertEqual('A9:E12', worksheet.tables['Items'].ref)
+                self.assertIn(
+                    'E10:E13',
+                    [str(value.sqref) for value in worksheet.conditional_formatting],
+                )
+                self.assertTrue(workbook.calculation.fullCalcOnLoad)
+                self.assertTrue(workbook.calculation.forceFullCalc)
+                self.assertEqual('=Form!E13', workbook['Summary']['B1'].value)
+                self.assertEqual(
+                    "'Form'!$E$13",
+                    workbook.defined_names['TotalCell'].attr_text,
+                )
+            finally:
+                workbook.close()
+            generated_analysis = analyze_spreadsheet(output_path)
+            generated_textbox = generated_analysis['workbook']['package_objects']['sheets'][
+                'Form'
+            ]['drawing_textboxes'][0]
+            self.assertEqual('Synthetic text box fidelity check', generated_textbox['text'])
+            self.assertEqual(14, generated_textbox['to_row'])
+            cached_workbook = load_workbook(output_path, data_only=True)
+            try:
+                self.assertIsNone(cached_workbook['Form']['E13'].value)
+            finally:
+                cached_workbook.close()
+
     def test_sample_template_includes_date_field(self):
         sample_path = PROJECT_ROOT / 'samples' / 'sample-reimbursement.xlsx'
 
@@ -113,7 +329,7 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
         ])
         self.assertEqual(['Departemen'], [field['label'] for field in analysis['fields']])
 
-    def test_excel_options_are_ignored_for_form_fields_but_kept_for_item_fields(self):
+    def test_excel_options_are_detected_for_fields_and_item_columns(self):
         workbook = Workbook()
         worksheet = workbook.active
         worksheet['A2'] = 'Departemen'
@@ -160,7 +376,10 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
 
         fields = {field['label']: field for field in analysis['fields']}
         headers = {header['label']: header for header in analysis['headers']}
-        self.assertEqual([], fields['Departemen']['options'])
+        self.assertEqual(
+            ['Operasional', 'Keuangan'],
+            fields['Departemen']['options'],
+        )
         self.assertEqual(['Normal', 'Mendesak'], headers['Prioritas']['options'])
         self.assertEqual([], analysis['custom_fields'][0]['options'])
         self.assertEqual(

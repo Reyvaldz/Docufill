@@ -33,6 +33,19 @@ import {
 const API_URL = import.meta.env.VITE_API_URL || '/api'
 const apiAssetUrl = (path) => `${API_URL.replace(/\/api\/?$/, '')}${path}`
 
+function getSpreadsheetFieldOptions(field, analysis, values) {
+  const validation = field.validation
+  if (!validation?.dependent || !validation.parent_cell) return field.options || []
+  const parentField = analysis.fields.find(
+    (candidate) => candidate.input_cell === validation.parent_cell,
+  )
+  const parentValue = parentField ? values[parentField.key] : ''
+  const matchedRange = Object.entries(validation.options_by_parent || {}).find(
+    ([name]) => name.toLocaleLowerCase() === String(parentValue || '').toLocaleLowerCase(),
+  )
+  return matchedRange?.[1] || []
+}
+
 const defaultDashboard = {
   total_templates: 0,
   total_documents: 0,
@@ -143,6 +156,10 @@ function FieldOptionsEditor({
   const [selectedSourceKey, setSelectedSourceKey] = useState('')
   const [sourceError, setSourceError] = useState('')
   const [loadingSource, setLoadingSource] = useState(false)
+  const [bulkOptions, setBulkOptions] = useState(fieldOptions.join('\n'))
+  useEffect(() => {
+    setBulkOptions(fieldOptions.join('\n'))
+  }, [options])
   const sourceFields = [
     ...(sourceAnalysis?.fields || []),
     ...(sourceAnalysis?.custom_fields || []),
@@ -212,6 +229,29 @@ function FieldOptionsEditor({
           </button>
         </div>
       ))}
+      <label className="block text-xs font-medium text-slate-700">
+        Opsi massal (satu opsi per baris)
+        <textarea
+          rows={4}
+          value={bulkOptions}
+          onChange={(event) => setBulkOptions(event.target.value)}
+          onBlur={() => {
+            const uniqueOptions = []
+            const seen = new Set()
+            for (const rawOption of bulkOptions.split(/\r?\n/)) {
+              const option = rawOption.trim()
+              const normalized = option.toLocaleLowerCase()
+              if (option && !seen.has(normalized)) {
+                uniqueOptions.push(option)
+                seen.add(normalized)
+              }
+            }
+            onChange(uniqueOptions.slice(0, 100))
+          }}
+          aria-label={`Opsi massal untuk ${label || 'isian baru'}`}
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+      </label>
       <button
         type="button"
         disabled={fieldOptions.length >= 100}
@@ -702,6 +742,18 @@ function App() {
     setSaving(true)
     try {
       await axios.patch(`${API_URL}/templates/${editingTemplateId}`, {
+        review_analysis: {
+          fields: templateFieldAnalysis.fields.map(({ key, label, input_type }) => ({
+            key,
+            label,
+            input_type,
+          })),
+          headers: templateFieldAnalysis.headers.map(({ key, label, input_type }) => ({
+            key,
+            label,
+            input_type,
+          })),
+        },
         custom_fields: templateCustomFields,
         field_options: Object.fromEntries(
           Object.entries(templateFieldOptions).map(([key, options]) => [
@@ -712,7 +764,12 @@ function App() {
         hidden_fields: templateHiddenFields,
       })
       await refreshData()
-      setDialog(null)
+      if (returnToTemplatePicker) {
+        setDialog('choose-document-template')
+        setReturnToTemplatePicker(false)
+      } else {
+        setDialog(null)
+      }
       setNotice('Pengaturan form template berhasil disimpan.')
     } catch (error) {
       console.error('Unable to save template form settings', error)
@@ -722,6 +779,44 @@ function App() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const updateReviewedField = (collectionName, fieldKey, property, value) => {
+    setTemplateFieldAnalysis((current) => {
+      if (!current) return current
+      const locationKey = collectionName === 'fields' ? 'input_cell' : 'cell'
+      const editedField = current[collectionName].find((field) => field.key === fieldKey)
+      const editedLocation = editedField?.[locationKey]
+      const updateCollection = (items) =>
+        items.map((field) =>
+          field.key === fieldKey && field[locationKey] === editedLocation
+            ? { ...field, [property]: value }
+            : field,
+        )
+      return {
+        ...current,
+        [collectionName]: updateCollection(current[collectionName]),
+        sheets: current.sheets?.map((sheet) => ({
+          ...sheet,
+          [collectionName]:
+            sheet.sheet_name === current.sheet_name
+              ? updateCollection(sheet[collectionName] || [])
+              : sheet[collectionName],
+        })),
+      }
+    })
+  }
+
+  const updateSpreadsheetFieldValue = (field, value) => {
+    setFormFields((current) => {
+      const next = { ...current, [field.key]: value }
+      for (const dependentField of templateAnalysis?.fields || []) {
+        if (dependentField.validation?.parent_cell === field.input_cell) {
+          next[dependentField.key] = ''
+        }
+      }
+      return next
+    })
   }
 
   const removeTemplateField = (fieldKey) => {
@@ -1035,12 +1130,13 @@ function App() {
     const uploadedCategoryId = String(formData.get('category_id') || '')
     setSaving(true)
     try {
-      await axios.post(`${API_URL}/templates`, formData)
+      const { data } = await axios.post(`${API_URL}/templates`, formData)
       await refreshData()
-      if (returnToTemplatePicker && uploadedCategoryId) {
-        setSelectedCategoryId(uploadedCategoryId)
-        setDialog('choose-document-template')
-        setReturnToTemplatePicker(false)
+      if (data.analysis?.version === 2) {
+        if (returnToTemplatePicker && uploadedCategoryId) {
+          setSelectedCategoryId(uploadedCategoryId)
+        }
+        await openTemplateFieldEditor(data)
       } else {
         setReturnToTemplatePicker(false)
         setDialog(null)
@@ -2389,32 +2485,36 @@ function App() {
                     <div className="grid gap-3">
                       {templateAnalysis.fields
                         .filter((field) => !templateAnalysis.hidden_fields?.includes(field.key))
-                        .map((field) => (
+                        .map((field) => {
+                          const fieldOptions = getSpreadsheetFieldOptions(
+                            field,
+                            templateAnalysis,
+                            formFields,
+                          )
+                          return (
                         <label key={field.key} className="block text-sm font-medium text-slate-700">
                           {field.label}
-                          {field.options?.length ? (
+                          {fieldOptions.length || field.validation?.dependent ? (
                             <select
+                              disabled={!fieldOptions.length}
                               required={
                                 documentMode === 'create' &&
                                 Boolean(getSubmissionFieldType(field.label))
                               }
                               value={formFields[field.key] || ''}
                               onChange={(event) =>
-                                setFormFields((current) => ({
-                                  ...current,
-                                  [field.key]: event.target.value,
-                                }))
+                                updateSpreadsheetFieldValue(field, event.target.value)
                               }
                               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                             >
                               <option value="">Pilih {field.label}</option>
                               {formFields[field.key] &&
-                                !field.options.includes(formFields[field.key]) && (
+                                !fieldOptions.includes(formFields[field.key]) && (
                                   <option value={formFields[field.key]}>
                                     {formFields[field.key]}
                                   </option>
                                 )}
-                              {field.options.map((option) => (
+                              {fieldOptions.map((option) => (
                                 <option key={option} value={option}>
                                   {option}
                                 </option>
@@ -2429,16 +2529,14 @@ function App() {
                               }
                               value={formFields[field.key] || ''}
                               onChange={(event) =>
-                                setFormFields((current) => ({
-                                  ...current,
-                                  [field.key]: event.target.value,
-                                }))
+                                updateSpreadsheetFieldValue(field, event.target.value)
                               }
                               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                             />
                           )}
                         </label>
-                      ))}
+                          )
+                        })}
                     </div>
                   </section>
                 )}
@@ -3058,7 +3156,18 @@ function App() {
         </Modal>
       )}
       {dialog === 'edit-template-fields' && (
-        <Modal title="Pengaturan form template" onClose={() => setDialog(null)} wide>
+        <Modal
+          title="Pengaturan form template"
+          onClose={() => {
+            if (returnToTemplatePicker) {
+              setDialog('choose-document-template')
+              setReturnToTemplatePicker(false)
+            } else {
+              setDialog(null)
+            }
+          }}
+          wide
+        >
           <form onSubmit={saveTemplateFields} className="space-y-4">
             {templateAnalysisError && (
               <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -3076,6 +3185,64 @@ function App() {
                   belum terwakili, tambahkan field di pengaturan template di bawah. Dokumen yang
                   dibuat nanti akan memakai susunan ini.
                 </p>
+                <section className="rounded-xl border border-slate-200 p-4">
+                  <h3 className="font-semibold text-slate-900">Peta sheet workbook</h3>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {(templateFieldAnalysis.workbook?.sheets || []).map((sheet) => {
+                      const sheetAnalyses = (templateFieldAnalysis.sheets || []).filter(
+                        (candidate) => candidate.sheet_name === sheet.name,
+                      )
+                      const structure =
+                        templateFieldAnalysis.workbook?.sheet_structures?.[sheet.name] || {}
+                      const packageObjects =
+                        templateFieldAnalysis.workbook?.package_objects?.sheets?.[sheet.name] ||
+                        {}
+                      return (
+                        <div
+                          key={sheet.name}
+                          className="rounded-lg bg-slate-50 p-3 text-sm"
+                        >
+                          <strong>{sheet.name}</strong>
+                          <span className="ml-2 text-xs text-slate-500">
+                            {sheet.state === 'hidden' ? 'Tersembunyi' : 'Terlihat'}
+                          </span>
+                          <p className="text-xs text-slate-600">
+                            {sheetAnalyses.reduce(
+                              (total, candidate) => total + candidate.fields.length,
+                              0,
+                            )}{' '}
+                            field ·{' '}
+                            {sheetAnalyses.reduce(
+                              (total, candidate) => total + candidate.headers.length,
+                              0,
+                            )}{' '}
+                            kolom tabel · {structure.data_validations?.length || 0} validasi ·{' '}
+                            {structure.merged_ranges?.length || 0} merged ·{' '}
+                            {structure.formulas?.length || 0} rumus ·{' '}
+                            {structure.images?.length || 0} gambar ·{' '}
+                            {packageObjects.drawing_textboxes?.length || 0} kotak teks
+                          </p>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </section>
+                {templateFieldAnalysis.unmapped_elements?.length > 0 && (
+                  <section className="rounded-xl border border-amber-300 bg-amber-50 p-4">
+                    <h3 className="font-semibold text-amber-900">
+                      Elemen belum dipetakan
+                    </h3>
+                    <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-900">
+                      {templateFieldAnalysis.unmapped_elements.map((element, index) => (
+                        <li key={`${element.kind}-${element.cell || index}`}>
+                          {element.message}
+                          {element.cell ? ` (${element.cell})` : ''}
+                          {element.ranges?.length ? `: ${element.ranges.join(', ')}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
                 <section className="space-y-4 rounded-xl border border-brand-200 bg-brand-50/50 p-4">
                   <div>
                     <h3 className="font-semibold text-slate-900">Pratinjau form dokumen</h3>
@@ -3092,9 +3259,37 @@ function App() {
                         .map((field) => (
                           <div key={field.key}>
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-medium text-slate-700">
-                                {field.label}
-                              </span>
+                              <input
+                                value={field.label}
+                                onChange={(event) =>
+                                  updateReviewedField(
+                                    'fields',
+                                    field.key,
+                                    'label',
+                                    event.target.value,
+                                  )
+                                }
+                                aria-label={`Nama field ${field.label}`}
+                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                              />
+                              <select
+                                value={field.input_type || 'text'}
+                                onChange={(event) =>
+                                  updateReviewedField(
+                                    'fields',
+                                    field.key,
+                                    'input_type',
+                                    event.target.value,
+                                  )
+                                }
+                                aria-label={`Jenis field ${field.label}`}
+                                className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+                              >
+                                <option value="text">Teks</option>
+                                <option value="date">Tanggal</option>
+                                <option value="number">Angka</option>
+                                <option value="select">Dropdown</option>
+                              </select>
                               <button
                                 type="button"
                                 onClick={() => removeTemplateField(field.key)}
@@ -3123,12 +3318,12 @@ function App() {
                                 />
                               )}
                               <span className="mt-1 block text-xs font-normal text-slate-500">
-                                Terdeteksi dari sel {field.input_cell}
+                                Sel {field.input_cell} · keyakinan {Math.round(field.confidence * 100)}%
                               </span>
                             </label>
                             <FieldOptionsEditor
                               label={field.label}
-                              options={templateFieldOptions[field.key]}
+                              options={templateFieldOptions[field.key] ?? field.options}
                               templates={spreadsheetTemplates}
                               currentTemplateId={editingTemplateId}
                               currentTemplateOptions={templateFieldOptions}
@@ -3204,11 +3399,43 @@ function App() {
                       <h4 className="text-sm font-semibold text-slate-800">Rincian item</h4>
                       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {templateFieldAnalysis.headers.map((header) => (
-                          <label
+                          <div
                             key={header.key}
-                            className="block text-sm font-medium text-slate-700"
+                            className="block space-y-2 text-sm font-medium text-slate-700"
                           >
-                            {header.label}
+                            <input
+                              value={header.label}
+                              onChange={(event) =>
+                                updateReviewedField(
+                                  'headers',
+                                  header.key,
+                                  'label',
+                                  event.target.value,
+                                )
+                              }
+                              aria-label={`Nama kolom ${header.label}`}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                            />
+                            {header.editable && (
+                              <select
+                                value={header.input_type || 'text'}
+                                onChange={(event) =>
+                                  updateReviewedField(
+                                    'headers',
+                                    header.key,
+                                    'input_type',
+                                    event.target.value,
+                                  )
+                                }
+                                aria-label={`Jenis kolom ${header.label}`}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                              >
+                                <option value="text">Teks</option>
+                                <option value="date">Tanggal</option>
+                                <option value="number">Angka</option>
+                                <option value="select">Dropdown</option>
+                              </select>
+                            )}
                             {header.editable &&
                             (templateFieldOptions[header.key] ?? header.options)?.length ? (
                               <select
@@ -3240,7 +3467,22 @@ function App() {
                                 ? ' · otomatis'
                                 : ''}
                             </span>
-                          </label>
+                            {header.editable && (
+                              <FieldOptionsEditor
+                                label={header.label}
+                                options={templateFieldOptions[header.key] ?? header.options}
+                                templates={spreadsheetTemplates}
+                                currentTemplateId={editingTemplateId}
+                                currentTemplateOptions={templateFieldOptions}
+                                onChange={(options) =>
+                                  setTemplateFieldOptions((current) => ({
+                                    ...current,
+                                    [header.key]: options,
+                                  }))
+                                }
+                              />
+                            )}
+                          </div>
                         ))}
                       </div>
                     </div>
@@ -3376,7 +3618,14 @@ function App() {
               </>
             )}
             <ModalActions
-              onCancel={() => setDialog(null)}
+              onCancel={() => {
+                if (returnToTemplatePicker) {
+                  setDialog('choose-document-template')
+                  setReturnToTemplatePicker(false)
+                } else {
+                  setDialog(null)
+                }
+              }}
               saving={saving}
               submitLabel="Simpan form template"
               disabled={!templateFieldAnalysis}
