@@ -161,7 +161,7 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
             workbook = load_workbook(output_path, data_only=False)
             try:
                 self.assertEqual(
-                    'Persetujuan: ☒ Ya  ☒ Tidak',
+                    'Persetujuan: ☑ Ya  ☑ Tidak',
                     workbook['Form']['A6'].value,
                 )
             finally:
@@ -177,7 +177,7 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
             workbook = Workbook()
             worksheet = workbook.active
             worksheet.title = 'Form'
-            worksheet['A3'] = '☐'
+            worksheet['A3'] = '□'
             worksheet['B3'] = 'Ya'
             worksheet['C3'] = '☐ Tidak'
             workbook.save(template_path)
@@ -196,8 +196,8 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
             generate_spreadsheet(template_path, output_path, analysis, values, [{}])
             workbook = load_workbook(output_path, data_only=False)
             try:
-                self.assertEqual('☒', workbook['Form']['A3'].value)
-                self.assertEqual('☒ Tidak', workbook['Form']['C3'].value)
+                self.assertEqual('☑', workbook['Form']['A3'].value)
+                self.assertEqual('☑ Tidak', workbook['Form']['C3'].value)
             finally:
                 workbook.close()
 
@@ -236,7 +236,7 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
             workbook = load_workbook(output_path, data_only=False)
             try:
                 worksheet = workbook['Form']
-                self.assertEqual('Persetujuan: ☒ Ya  ☐ Tidak', worksheet['A6'].value)
+                self.assertEqual('Persetujuan: ☑ Ya  ☐ Tidak', worksheet['A6'].value)
                 self.assertEqual('2026-03-08', worksheet['B4'].value.strftime('%Y-%m-%d'))
                 source_workbook = load_workbook(sample_path, data_only=False)
                 try:

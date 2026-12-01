@@ -1757,9 +1757,9 @@ def _render_checkbox_selection(
             checked_marker = '[X]' if 'X' in marker else '[x]'
             empty_marker = '[ ]'
         elif marker in {'□', '■'}:
-            checked_marker, empty_marker = '■', '□'
+            checked_marker, empty_marker = '☑', '□'
         elif marker in {'☐', '☑', '☒'}:
-            checked_marker = '☑' if marker == '☑' else '☒'
+            checked_marker = '☑'
             empty_marker = '☐'
         else:
             return marker
