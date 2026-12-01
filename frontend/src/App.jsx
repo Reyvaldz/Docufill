@@ -1165,7 +1165,11 @@ function App() {
       )
     } catch (error) {
       console.error('Unable to upload template', error)
-      setNotice(error.response?.data?.detail || 'Template gagal diunggah. Silakan coba lagi.')
+      const detail = error.response?.data?.detail
+      const fallback = error.response
+        ? `Template gagal diunggah (HTTP ${error.response.status}).`
+        : 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.'
+      setNotice(typeof detail === 'string' ? detail : fallback)
     } finally {
       setSaving(false)
     }
