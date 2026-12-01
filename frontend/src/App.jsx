@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   CalendarDays,
   ChevronDown,
+  Download,
   FilePlus,
   FileText,
   Files,
@@ -371,6 +372,7 @@ function App() {
   const [templateFieldOptions, setTemplateFieldOptions] = useState({})
   const [templateHiddenFields, setTemplateHiddenFields] = useState([])
   const [folderPreview, setFolderPreview] = useState(null)
+  const [downloadedPreviewId, setDownloadedPreviewId] = useState(null)
   const [folderWorkflowStep, setFolderWorkflowStep] = useState('review')
   const [folderWorkflowError, setFolderWorkflowError] = useState('')
   const [selectedEmailRecipients, setSelectedEmailRecipients] = useState([])
@@ -1057,6 +1059,7 @@ function App() {
           `${API_URL}/documents/${generatedDocument.data.id}/folder-preview`,
         )
         setFolderPreview(preview)
+        setDownloadedPreviewId(null)
         setFolderWorkflowStep('review')
         setFolderWorkflowError('')
         setSelectedEmailRecipients([])
@@ -1094,6 +1097,7 @@ function App() {
           items,
           photos: [],
         })
+        setDownloadedPreviewId(null)
         setFolderWorkflowStep('review')
         setFolderWorkflowError('')
         setSelectedEmailRecipients([])
@@ -1107,6 +1111,7 @@ function App() {
           `${API_URL}/documents/${generatedDocument.data.id}/folder-preview`,
         )
         setFolderPreview(preview)
+        setDownloadedPreviewId(null)
         setFolderWorkflowStep('review')
         setFolderWorkflowError('')
         setSelectedEmailRecipients([])
@@ -1289,6 +1294,7 @@ function App() {
     try {
       const { data } = await axios.get(`${API_URL}/documents/${item.id}/folder-preview`)
       setFolderPreview(data)
+      setDownloadedPreviewId(null)
       setFolderWorkflowStep('review')
       setFolderWorkflowError('')
       setSelectedEmailRecipients([])
@@ -1302,6 +1308,23 @@ function App() {
     } finally {
       setOpeningDocumentId(null)
     }
+  }
+
+  const downloadFolderPreviewFile = () => {
+    if (!folderPreview) return
+    const isFolder = Boolean(folderPreview.folder_name)
+    const downloadLink = document.createElement('a')
+    downloadLink.href = isFolder
+      ? `${API_URL}/documents/${folderPreview.id}/download-folder`
+      : apiAssetUrl(folderPreview.excel_url)
+    downloadLink.download = isFolder
+      ? `${folderPreview.folder_name}.zip`
+      : `${folderPreview.document_name}.xlsx`
+    downloadLink.rel = 'noopener'
+    document.body.append(downloadLink)
+    downloadLink.click()
+    downloadLink.remove()
+    setDownloadedPreviewId(folderPreview.id)
   }
 
   const openFolderEmailDraft = (event) => {
@@ -1323,17 +1346,9 @@ function App() {
     }
 
     window.open(gmailUrl.toString(), '_blank', 'noopener,noreferrer')
-    const downloadLink = document.createElement('a')
-    downloadLink.href = folderPreview.folder_name
-      ? `${API_URL}/documents/${folderPreview.id}/download-folder`
-      : folderPreview.excel_url
-    downloadLink.download = folderPreview.folder_name
-      ? `${folderPreview.folder_name}.zip`
-      : `${folderPreview.document_name}.xlsx`
-    downloadLink.rel = 'noopener'
-    document.body.append(downloadLink)
-    downloadLink.click()
-    downloadLink.remove()
+    if (downloadedPreviewId !== folderPreview.id) {
+      downloadFolderPreviewFile()
+    }
     setDialog(null)
     setNotice(
       folderPreview.folder_name
@@ -2794,7 +2809,9 @@ function App() {
               ? folderPreview.folder_name
                 ? 'Periksa isi folder'
                 : 'Periksa isi dokumen'
-              : 'Kirim dokumen lewat email'
+              : folderPreview.folder_name
+                ? 'Kirim folder lewat email'
+                : 'Kirim dokumen lewat email'
           }
           onClose={() => setDialog(null)}
           wide
@@ -2933,15 +2950,21 @@ function App() {
           ) : (
             <form onSubmit={openFolderEmailDraft} className="space-y-4">
               <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
-                Saat membuka Gmail, {folderPreview.folder_name ? (
+                Anda bisa mengunduh {folderPreview.folder_name ? (
                   <>ZIP <strong>{folderPreview.folder_name}.zip</strong></>
                 ) : (
                   <>Excel <strong>{folderPreview.document_name}.xlsx</strong></>
-                )}{' '}
-                juga akan mulai diunduh. Lampirkan file dari folder Downloads secara manual karena
-                browser tidak mengizinkan aplikasi menambahkan lampiran langsung ke Gmail.
-                Penerima, subjek, dan isi email akan disiapkan untuk akun Google yang sedang aktif.
+                )} dulu untuk diperiksa, lalu kembali ke sini untuk menyiapkan email. Jika langsung
+                membuka Gmail, file akan diunduh otomatis bila belum diunduh. Lampirkan file dari
+                folder Downloads secara manual karena browser tidak mengizinkan aplikasi
+                menambahkan lampiran langsung ke Gmail. Penerima, subjek, dan isi email akan
+                disiapkan untuk akun Google yang sedang aktif.
               </p>
+              {downloadedPreviewId === folderPreview.id && (
+                <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
+                  Unduhan dimulai. Periksa file, lalu kembali ke sini untuk membuka email.
+                </p>
+              )}
               {folderWorkflowError && (
                 <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
                   {folderWorkflowError}
@@ -3028,9 +3051,17 @@ function App() {
                   onClick={() => setFolderWorkflowStep('review')}
                   className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
                 >
-                  Kembali periksa folder
+                  Kembali periksa {folderPreview.folder_name ? 'folder' : 'dokumen'}
                 </button>
                 <div className="flex flex-wrap justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={downloadFolderPreviewFile}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
+                  >
+                    <Download size={15} />
+                    Unduh dulu untuk cek
+                  </button>
                   <button
                     type="submit"
                     disabled={
@@ -3041,7 +3072,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                   >
                     <Send size={15} />
-                    Kirim via email
+                    Buka Gmail untuk mengirim
                   </button>
                 </div>
               </div>
