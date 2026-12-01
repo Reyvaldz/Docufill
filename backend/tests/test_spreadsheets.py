@@ -27,6 +27,7 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
         self.assertEqual('Form', analysis['sheet_name'])
         self.assertEqual('B2', fields['Employee name']['input_cell'])
         self.assertEqual('placeholder', fields['Employee name']['source'])
+        self.assertEqual('checkbox', fields['Persetujuan']['input_type'])
         self.assertEqual(
             ['Finance', 'Operations', 'Legal'],
             fields['Departemen']['options'],
@@ -145,6 +146,60 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
             finally:
                 source.close()
                 generated.close()
+
+    def test_checkbox_field_supports_multiple_selections_and_round_trip(self):
+        sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
+        analysis = analyze_spreadsheet(sample_path)
+        checkbox_field = next(
+            field for field in analysis['fields'] if field['source'] == 'checkbox'
+        )
+        values = {checkbox_field['key']: ['Ya', 'Tidak']}
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / 'checkboxes.xlsx'
+            generate_spreadsheet(sample_path, output_path, analysis, values, [{}])
+            workbook = load_workbook(output_path, data_only=False)
+            try:
+                self.assertEqual(
+                    'Persetujuan: ☒ Ya  ☒ Tidak',
+                    workbook['Form']['A6'].value,
+                )
+            finally:
+                workbook.close()
+
+            extracted = extract_spreadsheet_data(output_path, analysis)
+            self.assertEqual(['Ya', 'Tidak'], extracted['fields'][checkbox_field['key']])
+
+    def test_checkboxes_in_separate_cells_are_detected_and_written_back(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            template_path = Path(temporary_directory) / 'separate-checkboxes.xlsx'
+            output_path = Path(temporary_directory) / 'generated-checkboxes.xlsx'
+            workbook = Workbook()
+            worksheet = workbook.active
+            worksheet.title = 'Form'
+            worksheet['A3'] = '☐'
+            worksheet['B3'] = 'Ya'
+            worksheet['C3'] = '☐ Tidak'
+            workbook.save(template_path)
+            workbook.close()
+
+            analysis = analyze_spreadsheet(template_path)
+            checkbox_fields = [
+                field for field in analysis['fields'] if field['source'] == 'checkbox'
+            ]
+            self.assertEqual(['Ya', 'Tidak'], [field['label'] for field in checkbox_fields])
+
+            values = {
+                field['key']: [field['label']]
+                for field in checkbox_fields
+            }
+            generate_spreadsheet(template_path, output_path, analysis, values, [{}])
+            workbook = load_workbook(output_path, data_only=False)
+            try:
+                self.assertEqual('☒', workbook['Form']['A3'].value)
+                self.assertEqual('☒ Tidak', workbook['Form']['C3'].value)
+            finally:
+                workbook.close()
 
     def test_dynamic_rows_extend_totals_and_data_validation(self):
         sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'

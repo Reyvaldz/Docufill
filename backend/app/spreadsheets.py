@@ -727,6 +727,7 @@ def _analyze_worksheet(
         end_row,
         max_column,
     )
+    checkbox_cells = _checkbox_markers(worksheet, start_row, end_row, max_column)
     for cell in sorted(worksheet._cells.values(), key=lambda value: (value.row, value.column)):
         if not start_row <= cell.row <= end_row or not isinstance(cell.value, str):
             continue
@@ -773,7 +774,7 @@ def _analyze_worksheet(
                 'column': group['column'],
                 'label_cell': group['cell'],
                 'input_cell': group['cell'],
-                'input_type': 'select',
+                'input_type': 'checkbox',
                 'options': field_options.get(
                     key,
                     [option['label'] for option in group['options']],
@@ -787,6 +788,45 @@ def _analyze_worksheet(
             }
         )
         seen_targets.add(group['cell'])
+
+    mapped_checkbox_cells = {group['cell'] for group in checkbox_groups}
+    for checkbox in checkbox_cells:
+        if checkbox['cell'] in mapped_checkbox_cells:
+            continue
+        checkbox_cell = worksheet[checkbox['cell']]
+        if len(_CHECKBOX_PATTERN.findall(checkbox_cell.value)) != 1:
+            continue
+        label = checkbox['label']
+        if not label:
+            adjacent_cell = worksheet.cell(checkbox_cell.row, checkbox_cell.column + 1)
+            if (
+                isinstance(adjacent_cell.value, str)
+                and not _CHECKBOX_PATTERN.search(adjacent_cell.value)
+            ):
+                label = adjacent_cell.value.strip(' :-')
+        if not label:
+            continue
+        key = f"checkbox_{checkbox['cell']}"
+        fields.append(
+            {
+                'key': key,
+                'label': label,
+                'row': checkbox_cell.row,
+                'column': checkbox_cell.column,
+                'label_cell': checkbox['cell'],
+                'input_cell': checkbox['cell'],
+                'input_type': 'checkbox',
+                'options': field_options.get(key, [label]),
+                'validation': None,
+                'number_format': checkbox_cell.number_format,
+                'source': 'checkbox',
+                'checkbox_markers': [{'marker': checkbox['marker'], 'label': label}],
+                'confidence': checkbox['confidence'],
+                'included': True,
+            }
+        )
+        mapped_checkbox_cells.add(checkbox['cell'])
+        seen_targets.add(checkbox['cell'])
 
     for row_index in range(start_row, header_row):
         for column_index in range(1, max_column + 1):
@@ -871,8 +911,6 @@ def _analyze_worksheet(
         for cell in worksheet._cells.values()
         if start_row <= cell.row <= end_row and cell.data_type == 'f'
     ]
-    checkbox_cells = _checkbox_markers(worksheet, start_row, end_row, max_column)
-    mapped_checkbox_cells = {group['cell'] for group in checkbox_groups}
     input_cells = {field['input_cell'] for field in fields}
     input_cells.update(header['prototype_cell'] for header in headers)
     unmapped_validations = [
@@ -1358,12 +1396,14 @@ def extract_spreadsheet_data(
         if analysis['sheet_name'] not in workbook.sheetnames:
             raise ValueError('Sheet dokumen tidak ditemukan.')
         worksheet = workbook[analysis['sheet_name']]
-        fields = {
-            field['key']: _serialize_cell_value(
-                worksheet.cell(field['row'], field['column']).value
+        fields = {}
+        for field in analysis['fields']:
+            value = worksheet.cell(field['row'], field['column']).value
+            fields[field['key']] = (
+                _extract_checkbox_selection(value, field)
+                if field.get('source') == 'checkbox'
+                else _serialize_cell_value(value)
             )
-            for field in analysis['fields']
-        }
         first_item_row = analysis['header_row'] + 1
         last_item_row = (
             first_item_row + analysis['max_items'] - 1
@@ -1679,18 +1719,30 @@ def _render_checkbox_selection(
 ) -> str:
     if not isinstance(original_value, str):
         raise ValueError('Isi template kotak centang tidak valid.')
-    selected_index = None
-    if selected_value not in (None, ''):
+    if selected_value is None or selected_value == '':
+        selected_values = []
+    elif isinstance(selected_value, str):
+        selected_values = [selected_value]
+    elif isinstance(selected_value, list) and all(
+        isinstance(option, str) for option in selected_value
+    ):
+        selected_values = selected_value
+    else:
+        raise ValueError('Nilai kotak centang tidak valid.')
+
+    selected_indexes = set()
+    for selected_value in selected_values:
         selected_index = next(
             (
                 index
                 for index, option in enumerate(options)
-                if option.casefold() == str(selected_value).strip().casefold()
+                if option.casefold() == selected_value.strip().casefold()
             ),
             None,
         )
         if selected_index is None:
             raise ValueError('Nilai kotak centang harus sesuai salah satu opsi.')
+        selected_indexes.add(selected_index)
 
     match_index = 0
 
@@ -1713,11 +1765,32 @@ def _render_checkbox_selection(
             return marker
         return (
             checked_marker
-            if selected_index == option_index
+            if option_index in selected_indexes
             else empty_marker
         )
 
     return _CHECKBOX_PATTERN.sub(replace_marker, original_value)
+
+
+def _extract_checkbox_selection(value: object, field: dict) -> list[str]:
+    if not isinstance(value, str):
+        return []
+
+    markers = field.get('checkbox_markers', [])
+    options = field.get('options', [])
+    selected = []
+    for index, match in enumerate(_CHECKBOX_PATTERN.finditer(value)):
+        if index >= len(markers):
+            break
+        marker = match.group()
+        is_checked = marker in {'☑', '☒', '■'} or (
+            marker.startswith('[') and 'x' in marker.casefold()
+        )
+        if is_checked:
+            option = options[index] if index < len(options) else markers[index].get('label')
+            if isinstance(option, str):
+                selected.append(option)
+    return selected
 
 
 def _set_input_value(cell, value, input_type: str = 'text') -> None:
