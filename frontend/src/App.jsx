@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   CalendarDays,
   ChevronDown,
-  Download,
   FilePlus,
   FileText,
   Files,
@@ -338,7 +337,6 @@ function App() {
   const [emailTemplateAppliedKey, setEmailTemplateAppliedKey] = useState('')
   const [emailSubject, setEmailSubject] = useState('')
   const [emailBody, setEmailBody] = useState('')
-  const [folderZipBusy, setFolderZipBusy] = useState(false)
   const [newRecipientEmail, setNewRecipientEmail] = useState('')
   const [emailTemplateForm, setEmailTemplateForm] = useState({
     name: '',
@@ -1004,15 +1002,23 @@ function App() {
         setDialog('folder-workflow')
         setNotice('Dokumen berhasil dibuat. Periksa isi Excel sebelum melanjutkan.')
       } else {
-        setDialog(null)
+        const { data: preview } = await axios.get(
+          `${API_URL}/documents/${generatedDocument.data.id}/folder-preview`,
+        )
+        setFolderPreview(preview)
+        setFolderWorkflowStep('review')
+        setFolderWorkflowError('')
+        setSelectedEmailRecipients([])
+        setEmailTemplateAppliedKey('')
+        setEmailSubject('')
+        setEmailBody('')
+        setDialog('folder-workflow')
         setNotice(
           documentMode === 'edit'
             ? photoUploadError
               ? `Excel berhasil diperbarui, tetapi foto tambahan gagal disimpan: ${photoUploadError}`
-              : evidencePhotos.length
-                ? `Dokumen diperbarui dan ${evidencePhotos.length} foto tambahan berhasil disimpan.`
-                : 'Dokumen berhasil diperbarui.'
-            : 'Salinan dokumen berhasil dibuat.',
+              : 'Perubahan berhasil disimpan. Periksa dokumen sebelum mengirim email.'
+            : 'Salinan berhasil dibuat. Periksa dokumen sebelum mengirim email.',
         )
       }
     } catch (error) {
@@ -1151,23 +1157,6 @@ function App() {
     }
   }
 
-  const downloadDocument = (item) => {
-    if (item.folder_name) {
-      window.open(
-        `${API_URL}/documents/${item.id}/download-folder`,
-        '_blank',
-        'noopener,noreferrer',
-      )
-      return
-    }
-    const fileName = item.file_path?.match(/^\/api\/files\/(.+)$/)?.[1]
-    if (!fileName) {
-      setNotice('File untuk dokumen ini tidak tersedia untuk diunduh.')
-      return
-    }
-    window.open(`${API_URL}/files/${encodeURIComponent(fileName)}`, '_blank', 'noopener,noreferrer')
-  }
-
   const openFolderReview = async (item) => {
     setOpeningDocumentId(item.id)
     try {
@@ -1185,43 +1174,6 @@ function App() {
       setNotice(error.response?.data?.detail || 'Isi folder tidak dapat dimuat.')
     } finally {
       setOpeningDocumentId(null)
-    }
-  }
-
-  const downloadFolderZip = async () => {
-    if (!folderPreview) return
-    setFolderZipBusy(true)
-    setFolderWorkflowError('')
-    try {
-      if (!folderPreview.folder_name) {
-        const link = document.createElement('a')
-        link.href = folderPreview.excel_url
-        link.download = `${folderPreview.document_name}.xlsx`
-        link.rel = 'noopener'
-        document.body.append(link)
-        link.click()
-        link.remove()
-        setNotice(`Excel "${folderPreview.document_name}.xlsx" berhasil diunduh.`)
-        return
-      }
-      const { data } = await axios.get(
-        `${API_URL}/documents/${folderPreview.id}/download-folder`,
-        { responseType: 'blob' },
-      )
-      const url = URL.createObjectURL(data)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `${folderPreview.folder_name}.zip`
-      document.body.append(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setNotice(`ZIP folder "${folderPreview.folder_name}" berhasil diunduh.`)
-    } catch (error) {
-      console.error('Unable to download document folder', error)
-      setFolderWorkflowError(error.response?.data?.detail || 'ZIP folder tidak dapat dibuat.')
-    } finally {
-      setFolderZipBusy(false)
     }
   }
 
@@ -1258,8 +1210,8 @@ function App() {
     setDialog(null)
     setNotice(
       folderPreview.folder_name
-        ? `ZIP "${folderPreview.folder_name}.zip" mulai diunduh dan draft Gmail dibuka. Lampirkan ZIP dari folder Downloads sebelum mengirim.`
-        : `Excel "${folderPreview.document_name}.xlsx" mulai diunduh dan draft Gmail dibuka. Lampirkan Excel dari folder Downloads sebelum mengirim.`,
+        ? `Draft Gmail dibuka dan ZIP "${folderPreview.folder_name}.zip" disiapkan. Lampirkan ZIP tersebut sebelum mengirim.`
+        : `Draft Gmail dibuka dan Excel "${folderPreview.document_name}.xlsx" disiapkan. Lampirkan Excel tersebut sebelum mengirim.`,
     )
   }
 
@@ -1605,14 +1557,6 @@ function App() {
                               {item.template_name || item.category || 'Dokumen'} · {formatDate(item.created_at)}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => downloadDocument(item)}
-                            aria-label={`Unduh ${item.name}`}
-                            className="shrink-0 rounded-lg p-2 text-brand-700 hover:bg-brand-50"
-                          >
-                            <Download size={16} />
-                          </button>
                         </li>
                       ))}
                     </ul>
@@ -1841,7 +1785,6 @@ function App() {
               </div>
               <DocumentTable
                 documents={dashboard.latest_documents || []}
-                onDownload={downloadDocument}
                 onDelete={deleteDocument}
                 onEdit={(item) => openStoredDocument(item, 'edit')}
                 onCopy={(item) => openStoredDocument(item, 'copy')}
@@ -1971,7 +1914,6 @@ function App() {
                 <h3 className="mb-4 text-xl font-semibold text-slate-900">All documents</h3>
                 <DocumentTable
                   documents={documents}
-                  onDownload={downloadDocument}
                   onDelete={deleteDocument}
                   onEdit={(item) => openStoredDocument(item, 'edit')}
                   onCopy={(item) => openStoredDocument(item, 'copy')}
@@ -2051,13 +1993,13 @@ function App() {
                 {
                   id: 'document',
                   label: 'Dokumen saja',
-                  description: 'Buat file Excel untuk diunduh nanti.',
+                  description: 'Buat file Excel untuk diperiksa dan dikirim melalui email.',
                   icon: FileText,
                 },
                 {
                   id: 'folder',
                   label: 'Folder dokumen',
-                  description: 'Simpan Excel dan foto dokumentasi dalam folder ZIP.',
+                  description: 'Simpan Excel dan foto dokumentasi untuk dikirim bersama.',
                   icon: FolderKanban,
                 },
               ].map((option) => {
@@ -2320,8 +2262,8 @@ function App() {
                   </h3>
                   <p className="mt-1 text-xs text-slate-600">
                     {creationType === 'folder'
-                      ? 'Folder disimpan di DocuFill. Setelah dibuat, unduh sebagai ZIP berisi file Excel dan foto dokumentasi.'
-                      : 'Dokumen akan dibuat tanpa folder dan dapat diunduh dari daftar dokumen.'}
+                      ? 'Folder disimpan di DocuFill. Setelah dibuat, periksa isinya lalu kirim melalui email.'
+                      : 'Dokumen akan dibuat tanpa folder. Setelah dibuat, periksa isinya lalu kirim melalui email.'}
                   </p>
                 </div>
                 {Object.entries({
@@ -2702,15 +2644,6 @@ function App() {
                 <p className="mt-1 text-sm text-slate-600">
                   Dokumen: {folderPreview.document_name} · Template: {folderPreview.template_name} · Sheet: {folderPreview.sheet_name}
                 </p>
-                <a
-                  href={apiAssetUrl(folderPreview.excel_url)}
-                  className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-brand-700"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <Download size={15} />
-                  Unduh / buka Excel
-                </a>
               </div>
 
               <section className="space-y-3">
@@ -2937,20 +2870,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                   >
                     <Send size={15} />
-                    {folderPreview.folder_name ? 'Unduh ZIP & buka Gmail' : 'Unduh Excel & buka Gmail'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={folderZipBusy}
-                    onClick={downloadFolderZip}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50"
-                  >
-                    <Download size={15} />
-                    {folderZipBusy
-                      ? 'Menyiapkan file…'
-                      : folderPreview.folder_name
-                        ? 'Unduh folder'
-                        : 'Unduh Excel'}
+                    Kirim via email
                   </button>
                 </div>
               </div>

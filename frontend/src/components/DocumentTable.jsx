@@ -1,8 +1,7 @@
-import { Copy as CopyIcon, Download, Eye, Pencil, Trash2 } from 'lucide-react'
+import { Copy as CopyIcon, Eye, Pencil, Trash2 } from 'lucide-react'
 
 export default function DocumentTable({
   documents,
-  onDownload,
   onDelete,
   onEdit,
   onCopy,
@@ -53,28 +52,7 @@ export default function DocumentTable({
                         <Eye size={14} />
                         Lihat folder
                       </button>
-                      <span aria-hidden="true" className="text-slate-300">
-                        |
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onDownload(item)}
-                        className="inline-flex items-center gap-1.5 text-brand-700"
-                      >
-                        <Download size={14} />
-                        Unduh folder
-                      </button>
                     </div>
-                  )}
-                  {!item.folder_name && (
-                    <button
-                      type="button"
-                      onClick={() => onDownload(item)}
-                      className="inline-flex items-center gap-1.5 text-brand-700"
-                    >
-                      <Download size={14} />
-                      Download
-                    </button>
                   )}
                   {item.file_path?.toLowerCase().endsWith('.xlsx') && (
                     <div className="flex flex-wrap items-center gap-3 text-sm">

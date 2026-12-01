@@ -1021,7 +1021,7 @@ def download_document_folder(document_id: int, db: Session = Depends(get_db)) ->
 @app.get('/api/documents/{document_id}/folder-preview')
 def get_document_folder_preview(document_id: int, db: Session = Depends(get_db)) -> dict:
     document = db.query(DocumentRecord).filter(DocumentRecord.id == document_id).first()
-    if not document or not document.folder_name:
+    if not document:
         raise HTTPException(status_code=404, detail='Folder dokumen tidak ditemukan.')
     try:
         template, _, output_path, analysis, data = _spreadsheet_document_source(document, db)
@@ -1030,7 +1030,11 @@ def get_document_folder_preview(document_id: int, db: Session = Depends(get_db))
 
     photo_directory = (GENERATED_DIR / f'document-{document.id}').resolve()
     photos = []
-    if photo_directory.is_relative_to(GENERATED_DIR.resolve()) and photo_directory.is_dir():
+    if (
+        document.folder_name
+        and photo_directory.is_relative_to(GENERATED_DIR.resolve())
+        and photo_directory.is_dir()
+    ):
         photos = [
             {
                 'name': photo.name,
