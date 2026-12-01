@@ -359,17 +359,6 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
             raise ValueError(
                 'Tidak ada sheet Form terdeteksi untuk menempatkan field tambahan.'
             )
-        if analysis.get('sheet_name') is not None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                validation_path = Path(temp_dir) / 'template-validation.xlsx'
-                generate_spreadsheet(
-                    template_path,
-                    validation_path,
-                    analysis,
-                    {},
-                    [{}],
-                    custom_fields,
-                )
         normalized_fields = [
             {
                 'key': str(field.get('key') or f'custom_{index}'),
@@ -391,6 +380,36 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
             field_options,
             allowed_option_keys,
         )
+        for field in [*analysis['fields'], *analysis['headers']]:
+            if field['key'] in normalized_options:
+                field['options'] = normalized_options[field['key']]
+            if field.get('input_type') == 'checkbox' and not field.get('options'):
+                raise ValueError(
+                    f'Tambahkan setidaknya satu opsi untuk field {field["label"]}.'
+                )
+        for field in normalized_fields:
+            if (
+                field['input_type'] in {'select', 'checkbox'}
+                and not normalized_options.get(field['key'])
+            ):
+                raise ValueError(
+                    f'Tambahkan setidaknya satu opsi untuk field {field["label"]}.'
+                )
+        if analysis.get('sheet_name') is not None:
+            validation_fields = [
+                {**field, 'options': normalized_options.get(field['key'], [])}
+                for field in normalized_fields
+            ]
+            with tempfile.TemporaryDirectory() as temp_dir:
+                validation_path = Path(temp_dir) / 'template-validation.xlsx'
+                generate_spreadsheet(
+                    template_path,
+                    validation_path,
+                    analysis,
+                    {},
+                    [{}],
+                    validation_fields,
+                )
         normalized_hidden_fields = _normalize_hidden_fields(
             hidden_fields,
             {field['key'] for field in analysis['fields']},
@@ -578,7 +597,11 @@ def _spreadsheet_document_source(document: DocumentRecord, db: Session):
                 source_path,
                 include_existing_fields=source_path == output_path,
             )
-    data = extract_spreadsheet_data(output_path, analysis)
+    data = extract_spreadsheet_data(
+        output_path,
+        analysis,
+        analysis.get('custom_fields'),
+    )
     if analysis.get('custom_fields'):
         configured_options = {
             field['key']: field['options']
@@ -774,7 +797,7 @@ def generate_document(payload: dict, db: Session = Depends(get_db)) -> dict:
                             '',
                         ),
                     }
-                    for field in json.loads(template_row.custom_fields or '[]')
+                    for field in analysis.get('custom_fields', [])
                 ],
             )
         except (OSError, ValueError, InvalidFileException, BadZipFile) as error:

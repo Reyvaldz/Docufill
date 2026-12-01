@@ -201,6 +201,71 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
             finally:
                 workbook.close()
 
+    def test_custom_checkbox_field_writes_and_extracts_selected_options(self):
+        sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
+        analysis = analyze_spreadsheet(sample_path)
+        custom_field = {
+            'key': 'custom_services',
+            'label': 'Services',
+            'cell': 'Z2',
+            'input_type': 'checkbox',
+            'options': ['Travel', 'Meals', 'Supplies'],
+        }
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / 'custom-checkbox.xlsx'
+            generate_spreadsheet(
+                sample_path,
+                output_path,
+                analysis,
+                {},
+                [{}],
+                [{**custom_field, 'value': ['Travel', 'Supplies']}],
+            )
+            workbook = load_workbook(output_path, data_only=False)
+            try:
+                self.assertEqual(
+                    '☑ Travel  ☐ Meals  ☑ Supplies',
+                    workbook['Form']['Z2'].value,
+                )
+            finally:
+                workbook.close()
+
+            extracted = extract_spreadsheet_data(
+                output_path,
+                analysis,
+                [custom_field],
+            )
+            self.assertEqual(
+                ['Travel', 'Supplies'],
+                extracted['custom_fields'][0]['value'],
+            )
+
+    def test_reviewed_field_can_be_changed_to_checkbox(self):
+        sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
+        analysis = analyze_spreadsheet(sample_path)
+        field = next(field for field in analysis['fields'] if field['source'] == 'placeholder')
+        field['input_type'] = 'checkbox'
+        field['options'] = ['On-site', 'Remote']
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / 'reviewed-checkbox.xlsx'
+            generate_spreadsheet(
+                sample_path,
+                output_path,
+                analysis,
+                {field['key']: ['Remote']},
+                [{}],
+            )
+            workbook = load_workbook(output_path, data_only=False)
+            try:
+                self.assertEqual('☐ On-site  ☑ Remote', workbook['Form']['B2'].value)
+            finally:
+                workbook.close()
+
+            extracted = extract_spreadsheet_data(output_path, analysis)
+            self.assertEqual(['Remote'], extracted['fields'][field['key']])
+
     def test_dynamic_rows_extend_totals_and_data_validation(self):
         sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
         analysis = analyze_spreadsheet(sample_path)

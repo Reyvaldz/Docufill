@@ -1402,6 +1402,16 @@ def extract_spreadsheet_data(
             fields[field['key']] = (
                 _extract_checkbox_selection(value, field)
                 if field.get('source') == 'checkbox'
+                else _extract_checkbox_selection(
+                    value,
+                    {
+                        **field,
+                        'checkbox_markers': _checkbox_markers_for_options(
+                            field.get('options', [])
+                        ),
+                    },
+                )
+                if field.get('input_type') == 'checkbox'
                 else _serialize_cell_value(value)
             )
         first_item_row = analysis['header_row'] + 1
@@ -1424,7 +1434,23 @@ def extract_spreadsheet_data(
             if any(value not in (None, '') for value in item.values()):
                 items.append(item)
         custom_fields = []
-        if '_DocuFill' in workbook.sheetnames:
+        if configured_custom_fields:
+            for field in configured_custom_fields:
+                value = worksheet[field['cell']].value
+                if field.get('input_type') == 'checkbox':
+                    value = _extract_checkbox_selection(
+                        value,
+                        {
+                            **field,
+                            'checkbox_markers': _checkbox_markers_for_options(
+                                field.get('options', [])
+                            ),
+                        },
+                    )
+                else:
+                    value = _serialize_cell_value(value)
+                custom_fields.append({**field, 'value': value})
+        elif '_DocuFill' in workbook.sheetnames:
             metadata = workbook['_DocuFill']
             for row_index in range(2, metadata.max_row + 1):
                 key, label, cell, input_type = (
@@ -1441,16 +1467,6 @@ def extract_spreadsheet_data(
                         'value': _serialize_cell_value(worksheet[cell].value),
                     }
                 )
-        elif configured_custom_fields:
-            custom_fields = [
-                {
-                    **field,
-                    'value': _serialize_cell_value(
-                        worksheet[field['cell']].value
-                    ),
-                }
-                for field in configured_custom_fields
-            ]
         return {'fields': fields, 'items': items, 'custom_fields': custom_fields}
     finally:
         workbook.close()
@@ -1527,6 +1543,12 @@ def generate_spreadsheet(
                     input_value,
                     field.get('options', []),
                     field.get('checkbox_markers', []),
+                )
+                target_cell.data_type = 's'
+            elif field.get('input_type') == 'checkbox':
+                target_cell.value = _render_option_checkbox_selection(
+                    field.get('options', []),
+                    input_value,
                 )
                 target_cell.data_type = 's'
             else:
@@ -1608,7 +1630,7 @@ def generate_spreadsheet(
                 raise ValueError('Label informasi tambahan wajib diisi.')
             if not key or key in seen_custom_keys:
                 raise ValueError('Kunci informasi tambahan tidak valid atau duplikat.')
-            if input_type not in {'text', 'date', 'number'}:
+            if input_type not in {'text', 'date', 'number', 'select', 'checkbox'}:
                 raise ValueError(f'Tipe input tidak valid untuk field {label}.')
             if not re.fullmatch(r'[A-Z]{1,3}[1-9][0-9]*', cell_reference):
                 raise ValueError(f'Alamat sel tidak valid untuk field {label}.')
@@ -1635,7 +1657,14 @@ def generate_spreadsheet(
                         f'Gunakan sel awal area gabungan {merged_range.start_cell.coordinate} untuk field {label}.'
                     )
 
-            _set_input_value(target_cell, field.get('value'), input_type)
+            if input_type == 'checkbox':
+                target_cell.value = _render_option_checkbox_selection(
+                    field.get('options', []),
+                    field.get('value'),
+                )
+                target_cell.data_type = 's'
+            else:
+                _set_input_value(target_cell, field.get('value'), input_type)
             updates.setdefault(analysis['sheet_name'], {})[target_cell.coordinate] = (
                 _output_cell_value(target_cell)
             )
@@ -1702,6 +1731,26 @@ def _read_custom_field_metadata(workbook) -> list[dict]:
         if isinstance(metadata.cell(row_index, 1).value, str)
         and isinstance(metadata.cell(row_index, 3).value, str)
     ]
+
+
+def _checkbox_markers_for_options(options: list[str]) -> list[dict]:
+    if not isinstance(options, list) or not options or any(
+        not isinstance(option, str) or not option.strip()
+        for option in options
+    ):
+        raise ValueError('Field kotak pilihan harus memiliki setidaknya satu opsi teks.')
+    return [{'marker': '☐', 'label': option} for option in options]
+
+
+def _render_option_checkbox_selection(options: list[str], selected_value) -> str:
+    markers = _checkbox_markers_for_options(options)
+    original_value = '  '.join(f"☐ {option}" for option in options)
+    return _render_checkbox_selection(
+        original_value,
+        selected_value,
+        options,
+        markers,
+    )
 
 
 def _output_cell_value(cell):

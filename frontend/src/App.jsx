@@ -852,7 +852,7 @@ function App() {
           Object.fromEntries(
             data.fields.map((field) => [
               field.key,
-              field.source === 'checkbox'
+              field.source === 'checkbox' || field.input_type === 'checkbox'
                 ? []
                 : getSubmissionFieldType(field.label) === 'applicationDate'
                   ? getTodayDateInput()
@@ -864,9 +864,11 @@ function App() {
           (data.custom_fields || []).map((field) => ({
             ...field,
             value:
-              getSubmissionFieldType(field.label) === 'applicationDate'
-                ? getTodayDateInput()
-                : '',
+              field.input_type === 'checkbox'
+                ? []
+                : getSubmissionFieldType(field.label) === 'applicationDate'
+                  ? getTodayDateInput()
+                  : '',
           })),
         )
         setItemRows([{}])
@@ -1091,7 +1093,7 @@ function App() {
           custom_fields: customFields.map((field) => ({
             key: field.key,
             label: field.label,
-            value: field.value || '',
+            value: Array.isArray(field.value) ? field.value.join(', ') : field.value || '',
           })),
           headers: templateAnalysis.headers || [],
           items,
@@ -2537,7 +2539,7 @@ function App() {
                             templateAnalysis,
                             formFields,
                           )
-                          if (field.source === 'checkbox') {
+                          if (field.source === 'checkbox' || field.input_type === 'checkbox') {
                             const selectedOptions = Array.isArray(formFields[field.key])
                               ? formFields[field.key]
                               : []
@@ -2634,60 +2636,109 @@ function App() {
                       </p>
                     </div>
                     <div className="grid gap-3">
-                      {customFields.map((field, index) => (
-                        <label key={field.key} className="block text-sm font-medium text-slate-700">
-                          {field.label}
-                          {field.options?.length ? (
-                            <select
-                              required={
-                                documentMode === 'create' &&
-                                Boolean(getSubmissionFieldType(field.label))
-                              }
-                              value={field.value || ''}
-                              onChange={(event) =>
-                                setCustomFields((current) =>
-                                  current.map((item, itemIndex) =>
-                                    itemIndex === index
-                                      ? { ...item, value: event.target.value }
-                                      : item,
-                                  ),
-                                )
-                              }
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                            >
-                              <option value="">Pilih {field.label}</option>
-                              {field.value && !field.options.includes(field.value) && (
-                                <option value={field.value}>{field.value}</option>
-                              )}
-                              {field.options.map((option) => (
-                                <option key={option} value={option}>
+                      {customFields.map((field, index) =>
+                        field.input_type === 'checkbox' ? (
+                          <fieldset
+                            key={field.key}
+                            className="space-y-2 rounded-lg border border-slate-200 bg-white p-3"
+                          >
+                            <legend className="px-1 text-sm font-medium text-slate-700">
+                              {field.label}
+                            </legend>
+                            {(field.options || []).map((option) => {
+                              const selectedOptions = Array.isArray(field.value)
+                                ? field.value
+                                : []
+                              return (
+                                <label
+                                  key={option}
+                                  className="flex items-center gap-2 text-sm font-normal text-slate-700"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedOptions.includes(option)}
+                                    onChange={(event) =>
+                                      setCustomFields((current) =>
+                                        current.map((item, itemIndex) =>
+                                          itemIndex === index
+                                            ? {
+                                                ...item,
+                                                value: event.target.checked
+                                                  ? [...selectedOptions, option]
+                                                  : selectedOptions.filter(
+                                                      (selectedOption) =>
+                                                        selectedOption !== option,
+                                                    ),
+                                              }
+                                            : item,
+                                        ),
+                                      )
+                                    }
+                                    className="h-4 w-4 rounded border-slate-300 text-brand-700"
+                                  />
                                   {option}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <input
-                              type={field.input_type || 'text'}
-                              step={field.input_type === 'number' ? 'any' : undefined}
-                              required={
-                                documentMode === 'create' &&
-                                Boolean(getSubmissionFieldType(field.label))
-                              }
-                              value={field.value || ''}
-                              onChange={(event) =>
-                                setCustomFields((current) =>
-                                  current.map((item, itemIndex) =>
-                                    itemIndex === index
-                                      ? { ...item, value: event.target.value }
-                                      : item,
-                                  ),
-                                )
-                              }
-                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                            />
-                          )}
-                        </label>
-                      ))}
+                                </label>
+                              )
+                            })}
+                          </fieldset>
+                        ) : (
+                          <label
+                            key={field.key}
+                            className="block text-sm font-medium text-slate-700"
+                          >
+                            {field.label}
+                            {field.options?.length ? (
+                              <select
+                                required={
+                                  documentMode === 'create' &&
+                                  Boolean(getSubmissionFieldType(field.label))
+                                }
+                                value={field.value || ''}
+                                onChange={(event) =>
+                                  setCustomFields((current) =>
+                                    current.map((item, itemIndex) =>
+                                      itemIndex === index
+                                        ? { ...item, value: event.target.value }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                              >
+                                <option value="">Pilih {field.label}</option>
+                                {field.value && !field.options.includes(field.value) && (
+                                  <option value={field.value}>{field.value}</option>
+                                )}
+                                {field.options.map((option) => (
+                                  <option key={option} value={option}>
+                                    {option}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type={field.input_type || 'text'}
+                                step={field.input_type === 'number' ? 'any' : undefined}
+                                required={
+                                  documentMode === 'create' &&
+                                  Boolean(getSubmissionFieldType(field.label))
+                                }
+                                value={field.value || ''}
+                                onChange={(event) =>
+                                  setCustomFields((current) =>
+                                    current.map((item, itemIndex) =>
+                                      itemIndex === index
+                                        ? { ...item, value: event.target.value }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                              />
+                            )}
+                          </label>
+                        ),
+                      )}
                     </div>
                   </section>
                 )}
@@ -3398,6 +3449,7 @@ function App() {
                                   <option value="date">Tanggal</option>
                                   <option value="number">Angka</option>
                                   <option value="select">Dropdown</option>
+                                  <option value="checkbox">Kotak pilihan</option>
                                 </select>
                               )}
                               <button
@@ -3410,7 +3462,8 @@ function App() {
                               </button>
                             </div>
                             <label className="block text-sm font-medium text-slate-700">
-                              {field.source === 'checkbox' ? (
+                              {field.source === 'checkbox' ||
+                              field.input_type === 'checkbox' ? (
                                 <div className="mt-1 flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
                                   {(templateFieldOptions[field.key] ?? field.options ?? []).map(
                                     (option) => (
@@ -3466,7 +3519,23 @@ function App() {
                           className="block text-sm font-medium text-slate-700"
                         >
                           {field.label || 'Field tambahan'}
-                          {(templateFieldOptions[field.key] ?? field.options)?.length ? (
+                          {field.input_type === 'checkbox' ? (
+                            <span className="mt-1 flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                              {(
+                                templateFieldOptions[field.key] ??
+                                field.options ??
+                                []
+                              ).map((option) => (
+                                <span
+                                  key={option}
+                                  className="inline-flex items-center gap-2 text-sm text-slate-600"
+                                >
+                                  <input type="checkbox" disabled />
+                                  {option}
+                                </span>
+                              ))}
+                            </span>
+                          ) : (templateFieldOptions[field.key] ?? field.options)?.length ? (
                             <select
                               disabled
                               className="mt-1 w-full rounded-lg border border-brand-300 bg-white px-3 py-2 disabled:opacity-100"
@@ -3622,8 +3691,8 @@ function App() {
                 <div>
                   <h3 className="font-semibold text-slate-900">Field tambahan template</h3>
                   <p className="text-xs text-slate-500">
-                    Tambahkan isian baru dengan judul, sel Excel tujuan, dan pilihan dropdown
-                    buatan Anda sendiri.
+                    Tambahkan isian baru dengan judul, sel Excel tujuan, serta pilihan dropdown
+                    atau kotak pilihan buatan Anda sendiri.
                   </p>
                 </div>
                 <div className="flex justify-end">
@@ -3718,6 +3787,8 @@ function App() {
                         <option value="text">Teks</option>
                         <option value="date">Tanggal</option>
                         <option value="number">Angka</option>
+                        <option value="select">Dropdown</option>
+                        <option value="checkbox">Kotak pilihan</option>
                       </select>
                     </label>
                     <button
