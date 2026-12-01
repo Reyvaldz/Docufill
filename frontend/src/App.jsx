@@ -1200,15 +1200,21 @@ function App() {
 
     window.open(gmailUrl.toString(), '_blank', 'noopener,noreferrer')
     const downloadLink = document.createElement('a')
-    downloadLink.href = `${API_URL}/documents/${folderPreview.id}/download-folder`
-    downloadLink.download = `${folderPreview.folder_name}.zip`
+    downloadLink.href = folderPreview.folder_name
+      ? `${API_URL}/documents/${folderPreview.id}/download-folder`
+      : folderPreview.excel_url
+    downloadLink.download = folderPreview.folder_name
+      ? `${folderPreview.folder_name}.zip`
+      : `${folderPreview.document_name}.xlsx`
     downloadLink.rel = 'noopener'
     document.body.append(downloadLink)
     downloadLink.click()
     downloadLink.remove()
     setDialog(null)
     setNotice(
-      `ZIP "${folderPreview.folder_name}.zip" mulai diunduh dan draft Gmail dibuka. Lampirkan ZIP dari folder Downloads sebelum mengirim.`,
+      folderPreview.folder_name
+        ? `ZIP "${folderPreview.folder_name}.zip" mulai diunduh dan draft Gmail dibuka. Lampirkan ZIP dari folder Downloads sebelum mengirim.`
+        : `Excel "${folderPreview.document_name}.xlsx" mulai diunduh dan draft Gmail dibuka. Lampirkan Excel dari folder Downloads sebelum mengirim.`,
     )
   }
 
@@ -1948,13 +1954,6 @@ function App() {
                     label: 'Folder dokumen',
                     description: 'Simpan Excel dan foto dokumentasi dalam folder ZIP.',
                     icon: FolderKanban,
-                  },
-                  {
-                    id: 'folder',
-                    email: true,
-                    label: 'Folder + email',
-                    description: 'Buat folder lalu siapkan draft email dengan ZIP.',
-                    icon: Mail,
                   },
                 ].map((option) => {
                   const OptionIcon = option.icon
