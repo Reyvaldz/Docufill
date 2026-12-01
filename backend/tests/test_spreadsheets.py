@@ -3,10 +3,12 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
+from lxml import etree
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from app.spreadsheets import (
+    _xlsx_package_objects,
     analyze_spreadsheet,
     extract_spreadsheet_data,
     generate_spreadsheet,
@@ -14,6 +16,113 @@ from app.spreadsheets import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+PKG_REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
+CONTENT_TYPES_NS = 'http://schemas.openxmlformats.org/package/2006/content-types'
+VML_NS = 'urn:schemas-microsoft-com:vml'
+EXCEL_NS = 'urn:schemas-microsoft-com:office:excel'
+
+
+def _create_vml_checkbox_template(path: Path) -> None:
+    base_path = path.with_name('base-checkbox-template.xlsx')
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = 'Form'
+    worksheet['A3'] = 'Alasan'
+    worksheet['A6'] = 'Prioritas'
+    worksheet['A9'] = 'No.'
+    worksheet['B9'] = 'Item'
+    worksheet['A10'] = 1
+    worksheet['B10'] = 'Contoh'
+    workbook.save(base_path)
+    workbook.close()
+
+    controls = [
+        ('_x0000_s1', 'Baru', 1, 2),
+        ('_x0000_s2', 'Perbaikan', 3, 2),
+        ('_x0000_s3', 'Mendesak', 1, 5),
+        ('_x0000_s4', 'Biasa', 3, 5),
+    ]
+    vml_root = etree.Element('xml', nsmap={'v': VML_NS, 'x': EXCEL_NS})
+    for shape_id, label, column, row in controls:
+        shape = etree.SubElement(
+            vml_root,
+            f'{{{VML_NS}}}shape',
+            id=shape_id,
+        )
+        textbox = etree.SubElement(shape, f'{{{VML_NS}}}textbox')
+        div = etree.SubElement(textbox, 'div')
+        div.text = label
+        client_data = etree.SubElement(
+            shape,
+            f'{{{EXCEL_NS}}}ClientData',
+            ObjectType='Checkbox',
+        )
+        anchor = etree.SubElement(client_data, f'{{{EXCEL_NS}}}Anchor')
+        anchor.text = f'{column}, 0, {row}, 0, {column + 1}, 0, {row + 1}, 0'
+
+    with ZipFile(base_path) as source, ZipFile(path, 'w') as output:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == 'xl/worksheets/sheet1.xml':
+                sheet_root = etree.fromstring(data)
+                legacy_drawing = etree.SubElement(
+                    sheet_root,
+                    f'{{{MAIN_NS}}}legacyDrawing',
+                )
+                legacy_drawing.set(f'{{{REL_NS}}}id', 'rId1')
+                data = etree.tostring(
+                    sheet_root,
+                    xml_declaration=True,
+                    encoding='UTF-8',
+                    standalone=True,
+                )
+            elif info.filename == '[Content_Types].xml':
+                content_types = etree.fromstring(data)
+                etree.SubElement(
+                    content_types,
+                    f'{{{CONTENT_TYPES_NS}}}Default',
+                    Extension='vml',
+                    ContentType='application/vnd.openxmlformats-officedocument.vmlDrawing',
+                )
+                data = etree.tostring(
+                    content_types,
+                    xml_declaration=True,
+                    encoding='UTF-8',
+                    standalone=True,
+                )
+            output.writestr(info, data)
+        relationships = etree.Element(
+            f'{{{PKG_REL_NS}}}Relationships',
+            nsmap={None: PKG_REL_NS},
+        )
+        etree.SubElement(
+            relationships,
+            f'{{{PKG_REL_NS}}}Relationship',
+            Id='rId1',
+            Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing',
+            Target='../drawings/vmlDrawing1.vml',
+        )
+        output.writestr(
+            'xl/worksheets/_rels/sheet1.xml.rels',
+            etree.tostring(
+                relationships,
+                xml_declaration=True,
+                encoding='UTF-8',
+                standalone=True,
+            ),
+        )
+        output.writestr(
+            'xl/drawings/vmlDrawing1.vml',
+            etree.tostring(
+                vml_root,
+                xml_declaration=True,
+                encoding='UTF-8',
+                standalone=True,
+            ),
+        )
+    base_path.unlink()
 
 
 class AnalyzeSpreadsheetTests(unittest.TestCase):
@@ -265,6 +374,68 @@ class AnalyzeSpreadsheetTests(unittest.TestCase):
 
             extracted = extract_spreadsheet_data(output_path, analysis)
             self.assertEqual(['Remote'], extracted['fields'][field['key']])
+
+    def test_vml_checkbox_controls_are_toggled_without_writing_cell_text(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            template_path = Path(temporary_directory) / 'vml-checkbox.xlsx'
+            output_path = Path(temporary_directory) / 'generated-vml-checkbox.xlsx'
+            _create_vml_checkbox_template(template_path)
+            analysis = analyze_spreadsheet(template_path)
+
+            reason_field = next(
+                field for field in analysis['fields']
+                if field['label'] == 'Alasan'
+            )
+            priority_field = next(
+                field for field in analysis['fields']
+                if field['label'] == 'Prioritas'
+            )
+            self.assertEqual('form_control', reason_field['source'])
+            self.assertEqual(['Baru', 'Perbaikan'], reason_field['options'])
+            self.assertEqual(['Mendesak', 'Biasa'], priority_field['options'])
+
+            generate_spreadsheet(
+                template_path,
+                output_path,
+                analysis,
+                {
+                    reason_field['key']: ['Perbaikan'],
+                    priority_field['key']: ['Mendesak'],
+                },
+                [{}],
+            )
+
+            workbook = load_workbook(output_path, data_only=False)
+            try:
+                self.assertIsNone(workbook['Form']['B3'].value)
+                self.assertIsNone(workbook['Form']['B6'].value)
+            finally:
+                workbook.close()
+
+            generated_controls = _xlsx_package_objects(output_path)['sheets']['Form'][
+                'vml_objects'
+            ]
+            self.assertEqual(
+                {
+                    'Baru': False,
+                    'Perbaikan': True,
+                    'Mendesak': True,
+                    'Biasa': False,
+                },
+                {
+                    control['label']: control['checked']
+                    for control in generated_controls
+                },
+            )
+            extracted = extract_spreadsheet_data(output_path, analysis)
+            self.assertEqual(
+                ['Perbaikan'],
+                extracted['fields'][reason_field['key']],
+            )
+            self.assertEqual(
+                ['Mendesak'],
+                extracted['fields'][priority_field['key']],
+            )
 
     def test_dynamic_rows_extend_totals_and_data_validation(self):
         sample_path = PROJECT_ROOT / 'samples' / 'complex-template.xlsx'

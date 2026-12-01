@@ -57,9 +57,27 @@ def analyze_spreadsheet(
         workbook_structure = _workbook_structure(workbook)
         package_objects = _xlsx_package_objects(file_path)
         workbook_structure['package_objects'] = package_objects
+        mapped_vml_controls = {}
+        for candidate in candidates:
+            worksheet = workbook[candidate['sheet_name']]
+            vml_objects = package_objects['sheets'].get(
+                candidate['sheet_name'],
+                {},
+            ).get('vml_objects', [])
+            mapped_vml_controls[candidate['sheet_name']] = _map_vml_checkbox_fields(
+                candidate,
+                worksheet,
+                vml_objects,
+                field_options,
+            )
         package_warnings = []
         for sheet_name, objects in package_objects['sheets'].items():
             sheet_warnings = []
+            mapped_ids = mapped_vml_controls.get(sheet_name, set())
+            mapped_control_numbers = {
+                shape_id.removeprefix('_x0000_s')
+                for shape_id in mapped_ids
+            }
             for textbox in objects['drawing_textboxes']:
                 sheet_warnings.append(
                     {
@@ -73,6 +91,8 @@ def analyze_spreadsheet(
                     }
                 )
             for control in objects['form_controls']:
+                if str(control['shape_id']) in mapped_control_numbers:
+                    continue
                 sheet_warnings.append(
                     {
                         'kind': 'form_control',
@@ -85,6 +105,8 @@ def analyze_spreadsheet(
                 )
             for vml_object in objects['vml_objects']:
                 if vml_object['object_type'] == 'Note':
+                    continue
+                if vml_object['id'] in mapped_ids:
                     continue
                 sheet_warnings.append(
                     {
@@ -116,7 +138,7 @@ def analyze_spreadsheet(
 
         if not candidates:
             return {
-                'version': 2,
+                'version': 3,
                 'sheet_name': None,
                 'header_row': None,
                 'headers': [],
@@ -145,7 +167,7 @@ def analyze_spreadsheet(
             ]
         result = {
             **primary,
-            'version': 2,
+            'version': 3,
             'sheets': candidates,
             'workbook': workbook_structure,
             'unmapped_elements': primary['unmapped_elements'],
@@ -498,16 +520,44 @@ def _xlsx_package_objects(file_path: Path) -> dict:
                                 continue
                             row = client_data.find(f'{{{excel_ns}}}Row')
                             column = client_data.find(f'{{{excel_ns}}}Column')
+                            anchor = client_data.find(f'{{{excel_ns}}}Anchor')
+                            anchor_parts = (
+                                [
+                                    int(part.strip())
+                                    for part in anchor.text.split(',')
+                                ]
+                                if anchor is not None and anchor.text
+                                else []
+                            )
+                            textbox = shape.find(f'{{{vml_ns}}}textbox')
+                            label = (
+                                ' '.join(''.join(textbox.itertext()).split())
+                                if textbox is not None
+                                else ''
+                            )
                             vml_objects.append(
                                 {
                                     'id': shape.get('id'),
                                     'object_type': client_data.get('ObjectType'),
-                                    'row': int(row.text) + 1 if row is not None and row.text else None,
+                                    'row': (
+                                        int(row.text) + 1
+                                        if row is not None and row.text
+                                        else anchor_parts[2] + 1
+                                        if len(anchor_parts) >= 4
+                                        else None
+                                    ),
                                     'column': (
                                         int(column.text) + 1
                                         if column is not None and column.text
+                                        else anchor_parts[0] + 1
+                                        if len(anchor_parts) >= 4
                                         else None
                                     ),
+                                    'label': label,
+                                    'checked': client_data.findtext(
+                                        f'{{{excel_ns}}}Checked'
+                                    )
+                                    in {'1', 'true', 'True'},
                                 }
                             )
             sheets[sheet_name] = {
@@ -525,6 +575,84 @@ def _xlsx_package_objects(file_path: Path) -> dict:
             ),
             'theme': _xlsx_theme(package, names),
         }
+
+
+def _map_vml_checkbox_fields(
+    analysis: dict,
+    worksheet: Worksheet,
+    vml_objects: list[dict],
+    field_options: dict[str, list[str]],
+) -> set[str]:
+    checkbox_objects = [
+        item
+        for item in vml_objects
+        if item['object_type'] == 'Checkbox'
+        and item.get('id')
+        and item.get('label')
+        and item.get('row')
+        and item.get('column')
+    ]
+    fields_by_key = {
+        field['key']: field
+        for field in analysis['fields']
+        if field.get('input_cell')
+    }
+    assignments: dict[str, list[dict]] = {}
+    for control in checkbox_objects:
+        nearest_field = None
+        nearest_distance = None
+        for field in fields_by_key.values():
+            row, column = coordinate_to_tuple(field['input_cell'])
+            row_distance = abs(control['row'] - row)
+            column_distance = abs(control['column'] - column)
+            if row_distance > 2 or column_distance > 8:
+                continue
+            distance = (row_distance, row_distance + column_distance)
+            if nearest_distance is None or distance < nearest_distance:
+                nearest_field = field
+                nearest_distance = distance
+        if nearest_field is not None:
+            assignments.setdefault(nearest_field['key'], []).append(control)
+
+    mapped_ids = set()
+    for key, controls in assignments.items():
+        field = fields_by_key[key]
+        controls.sort(key=lambda item: (item['row'], item['column'], item['id']))
+        labels = [control['label'] for control in controls]
+        configured_options = field_options.get(key)
+        field['options'] = (
+            configured_options
+            if configured_options and len(configured_options) == len(labels)
+            else labels
+        )
+        field['source'] = 'form_control'
+        field['input_type'] = 'checkbox'
+        field['checkbox_controls'] = [
+            {'shape_id': control['id'], 'label': control['label']}
+            for control in controls
+        ]
+        field['label'] = _left_label_for_cell(
+            worksheet,
+            field['input_cell'],
+        ) or field['label']
+        field['confidence'] = max(field.get('confidence', 0), 0.95)
+        mapped_ids.update(control['id'] for control in controls)
+    return mapped_ids
+
+
+def _left_label_for_cell(worksheet: Worksheet, input_cell: str) -> str:
+    row, column = coordinate_to_tuple(input_cell)
+    for column_index in range(column - 1, max(0, column - 9), -1):
+        value = worksheet.cell(row, column_index).value
+        if (
+            isinstance(value, str)
+            and value.strip()
+            and not value.startswith('=')
+            and not _CHECKBOX_PATTERN.search(value)
+            and not _PLACEHOLDER_PATTERN.fullmatch(value.strip())
+        ):
+            return value.strip().rstrip(':').strip()
+    return ''
 
 
 def _xlsx_theme(package: ZipFile, names: set[str]) -> dict | None:
@@ -1396,13 +1524,31 @@ def extract_spreadsheet_data(
         if analysis['sheet_name'] not in workbook.sheetnames:
             raise ValueError('Sheet dokumen tidak ditemukan.')
         worksheet = workbook[analysis['sheet_name']]
+        package_objects = _xlsx_package_objects(file_path)
+        vml_checkbox_states = {
+            control['id']: control['checked']
+            for control in package_objects['sheets']
+            .get(analysis['sheet_name'], {})
+            .get('vml_objects', [])
+            if control['object_type'] == 'Checkbox'
+        }
         fields = {}
         for field in analysis['fields']:
             value = worksheet.cell(field['row'], field['column']).value
-            fields[field['key']] = (
-                _extract_checkbox_selection(value, field)
-                if field.get('source') == 'checkbox'
-                else _extract_checkbox_selection(
+            if field.get('source') == 'form_control':
+                options = field.get('options', [])
+                fields[field['key']] = [
+                    options[index]
+                    for index, control in enumerate(
+                        field.get('checkbox_controls', [])
+                    )
+                    if vml_checkbox_states.get(control['shape_id'], False)
+                    and index < len(options)
+                ]
+            elif field.get('source') == 'checkbox':
+                fields[field['key']] = _extract_checkbox_selection(value, field)
+            elif field.get('input_type') == 'checkbox':
+                fields[field['key']] = _extract_checkbox_selection(
                     value,
                     {
                         **field,
@@ -1411,9 +1557,8 @@ def extract_spreadsheet_data(
                         ),
                     },
                 )
-                if field.get('input_type') == 'checkbox'
-                else _serialize_cell_value(value)
-            )
+            else:
+                fields[field['key']] = _serialize_cell_value(value)
         first_item_row = analysis['header_row'] + 1
         last_item_row = (
             first_item_row + analysis['max_items'] - 1
@@ -1519,6 +1664,7 @@ def generate_spreadsheet(
 
     try:
         updates: dict[str, dict[str, object]] = {}
+        vml_checkbox_updates: dict[str, dict[str, bool]] = {}
         row_insertions = {}
         seen_custom_cells = set()
         seen_custom_keys = set()
@@ -1530,13 +1676,43 @@ def generate_spreadsheet(
             input_cell = field.get('input_cell')
             if not input_cell:
                 input_cell = worksheet.cell(field['row'], field['column']).coordinate
-            target_cell = worksheet[input_cell]
             input_value = (
                 ''
                 if field.get('included') is False
                 or field['key'] in analysis.get('hidden_fields', [])
                 else fields.get(field['key'])
             )
+            target_cell = worksheet[input_cell]
+            if field.get('source') == 'form_control':
+                options = field.get('options', [])
+                controls = field.get('checkbox_controls', [])
+                if len(controls) != len(options):
+                    raise ValueError(
+                        f'Jumlah opsi checkbox untuk {field["label"]} '
+                        'tidak sesuai dengan kotak di template.'
+                    )
+                selected_indexes = _checkbox_selection_indexes(
+                    input_value,
+                    options,
+                )
+                vml_checkbox_updates.setdefault(
+                    analysis['sheet_name'],
+                    {},
+                ).update(
+                    {
+                        control['shape_id']: index in selected_indexes
+                        for index, control in enumerate(controls)
+                    }
+                )
+                if (
+                    isinstance(target_cell.value, str)
+                    and _CHECKBOX_PATTERN.search(target_cell.value)
+                ):
+                    target_cell.value = None
+                    updates.setdefault(analysis['sheet_name'], {})[
+                        input_cell
+                    ] = None
+                continue
             if field.get('source') == 'checkbox':
                 target_cell.value = _render_checkbox_selection(
                     target_cell.value,
@@ -1716,6 +1892,7 @@ def generate_spreadsheet(
             updates,
             row_insertions,
             workbook.epoch,
+            vml_checkbox_updates,
         )
     finally:
         workbook.close()
@@ -1768,30 +1945,7 @@ def _render_checkbox_selection(
 ) -> str:
     if not isinstance(original_value, str):
         raise ValueError('Isi template kotak centang tidak valid.')
-    if selected_value is None or selected_value == '':
-        selected_values = []
-    elif isinstance(selected_value, str):
-        selected_values = [selected_value]
-    elif isinstance(selected_value, list) and all(
-        isinstance(option, str) for option in selected_value
-    ):
-        selected_values = selected_value
-    else:
-        raise ValueError('Nilai kotak centang tidak valid.')
-
-    selected_indexes = set()
-    for selected_value in selected_values:
-        selected_index = next(
-            (
-                index
-                for index, option in enumerate(options)
-                if option.casefold() == selected_value.strip().casefold()
-            ),
-            None,
-        )
-        if selected_index is None:
-            raise ValueError('Nilai kotak centang harus sesuai salah satu opsi.')
-        selected_indexes.add(selected_index)
+    selected_indexes = _checkbox_selection_indexes(selected_value, options)
 
     match_index = 0
 
@@ -1819,6 +1973,35 @@ def _render_checkbox_selection(
         )
 
     return _CHECKBOX_PATTERN.sub(replace_marker, original_value)
+
+
+def _checkbox_selection_indexes(selected_value, options: list[str]) -> set[int]:
+    _checkbox_markers_for_options(options)
+    if selected_value is None or selected_value == '':
+        selected_values = []
+    elif isinstance(selected_value, str):
+        selected_values = [selected_value]
+    elif isinstance(selected_value, list) and all(
+        isinstance(option, str) for option in selected_value
+    ):
+        selected_values = selected_value
+    else:
+        raise ValueError('Nilai kotak centang tidak valid.')
+
+    selected_indexes = set()
+    for selected_value in selected_values:
+        selected_index = next(
+            (
+                index
+                for index, option in enumerate(options)
+                if option.casefold() == selected_value.strip().casefold()
+            ),
+            None,
+        )
+        if selected_index is None:
+            raise ValueError('Nilai kotak centang harus sesuai salah satu opsi.')
+        selected_indexes.add(selected_index)
+    return selected_indexes
 
 
 def _extract_checkbox_selection(value: object, field: dict) -> list[str]:

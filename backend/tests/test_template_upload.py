@@ -96,7 +96,7 @@ class TemplateUploadTests(unittest.TestCase):
 
                     templates = main.list_templates(session)
 
-                    self.assertEqual(2, result['analysis']['version'])
+                    self.assertEqual(3, result['analysis']['version'])
                     self.assertTrue(
                         (Path(temporary_directory) / 'uploaded-template.xlsx').is_file()
                     )

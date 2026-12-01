@@ -3427,7 +3427,8 @@ function App() {
                                 aria-label={`Nama field ${field.label}`}
                                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
                               />
-                              {field.source === 'checkbox' ? (
+                              {field.source === 'checkbox' ||
+                              field.source === 'form_control' ? (
                                 <span className="rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-600">
                                   Kotak centang
                                 </span>
@@ -3498,19 +3499,21 @@ function App() {
                                 Sel {field.input_cell} · keyakinan {Math.round(field.confidence * 100)}%
                               </span>
                             </label>
-                            <FieldOptionsEditor
-                              label={field.label}
-                              options={templateFieldOptions[field.key] ?? field.options}
-                              templates={spreadsheetTemplates}
-                              currentTemplateId={editingTemplateId}
-                              currentTemplateOptions={templateFieldOptions}
-                              onChange={(options) =>
-                                setTemplateFieldOptions((current) => ({
-                                  ...current,
-                                  [field.key]: options,
-                                }))
-                              }
-                            />
+                            {field.source !== 'form_control' && (
+                              <FieldOptionsEditor
+                                label={field.label}
+                                options={templateFieldOptions[field.key] ?? field.options}
+                                templates={spreadsheetTemplates}
+                                currentTemplateId={editingTemplateId}
+                                currentTemplateOptions={templateFieldOptions}
+                                onChange={(options) =>
+                                  setTemplateFieldOptions((current) => ({
+                                    ...current,
+                                    [field.key]: options,
+                                  }))
+                                }
+                              />
+                            )}
                           </div>
                         ))}
                       {templateCustomFields.map((field) => (

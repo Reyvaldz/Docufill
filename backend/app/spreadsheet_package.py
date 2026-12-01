@@ -18,6 +18,8 @@ MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 PKG_REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 DRAWING_NS = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+VML_NS = 'urn:schemas-microsoft-com:vml'
+EXCEL_NS = 'urn:schemas-microsoft-com:office:excel'
 CELL_REFERENCE = re.compile(r'(?P<col_abs>\$?)(?P<col>[A-Z]{1,3})(?P<row_abs>\$?)(?P<row>[1-9]\d*)$')
 
 
@@ -27,7 +29,10 @@ def write_spreadsheet_package(
     updates: dict[str, dict[str, object]],
     row_insertions: dict[str, dict],
     epoch=None,
+    vml_checkbox_updates: dict[str, dict[str, bool]] | None = None,
 ) -> None:
+    if vml_checkbox_updates is None:
+        vml_checkbox_updates = {}
     with ZipFile(source_path) as source:
         names = source.namelist()
         name_set = set(names)
@@ -36,6 +41,7 @@ def write_spreadsheet_package(
             source.read('xl/_rels/workbook.xml.rels')
         )
         sheet_parts = _worksheet_parts(workbook_root, workbook_rels)
+        vml_parts = _vml_part_sheets(source, sheet_parts)
         operations = {
             sheet_name: operation
             for sheet_name, operation in row_insertions.items()
@@ -83,6 +89,11 @@ def write_spreadsheet_package(
                     _shift_defined_names(workbook_root, operations, sheet_parts)
                     _set_recalculation(workbook_root)
                     data = _serialize_xml(workbook_root)
+                elif name in vml_parts and vml_parts[name] in vml_checkbox_updates:
+                    data = _set_vml_checkbox_states(
+                        data,
+                        vml_checkbox_updates[vml_parts[name]],
+                    )
                 elif name.startswith('xl/drawings/') and name.endswith('.xml'):
                     data = _shift_drawing_anchors(data, name, drawing_parts)
                 elif name in table_parts:
@@ -211,6 +222,62 @@ def _worksheet_parts(workbook_root, rels_root) -> dict[str, str]:
                 else posixpath.join('xl', target)
             )
     return parts
+
+
+def _vml_part_sheets(source: ZipFile, sheet_parts: dict[str, str]) -> dict[str, str]:
+    names = set(source.namelist())
+    vml_sheets = {}
+    for sheet_name, sheet_part in sheet_parts.items():
+        relationships_path = (
+            f'{posixpath.dirname(sheet_part)}/_rels/'
+            f'{posixpath.basename(sheet_part)}.rels'
+        )
+        if relationships_path not in names:
+            continue
+        relationships = etree.fromstring(source.read(relationships_path))
+        for relationship in relationships.findall(f'{{{PKG_REL_NS}}}Relationship'):
+            if not relationship.get('Type', '').endswith('/vmlDrawing'):
+                continue
+            target = relationship.get('Target', '')
+            vml_path = posixpath.normpath(
+                target.lstrip('/')
+                if target.startswith('/')
+                else posixpath.join(posixpath.dirname(sheet_part), target)
+            )
+            vml_sheets[vml_path] = sheet_name
+    return vml_sheets
+
+
+def _set_vml_checkbox_states(data: bytes, updates: dict[str, bool]) -> bytes:
+    document = etree.fromstring(data)
+    found = set()
+    for shape in document.findall(f'.//{{{VML_NS}}}shape'):
+        shape_id = shape.get('id')
+        if shape_id not in updates:
+            continue
+        client_data = shape.find(f'{{{EXCEL_NS}}}ClientData')
+        if client_data is None or client_data.get('ObjectType') != 'Checkbox':
+            raise ValueError(f'Kontrol checkbox VML {shape_id} tidak valid.')
+        found.add(shape_id)
+        checked = client_data.find(f'{{{EXCEL_NS}}}Checked')
+        if updates[shape_id]:
+            if checked is None:
+                checked = etree.Element(f'{{{EXCEL_NS}}}Checked')
+                no_three_d = client_data.find(f'{{{EXCEL_NS}}}NoThreeD')
+                if no_three_d is None:
+                    client_data.append(checked)
+                else:
+                    client_data.insert(client_data.index(no_three_d), checked)
+            checked.text = '1'
+        elif checked is not None:
+            client_data.remove(checked)
+    missing = set(updates) - found
+    if missing:
+        raise ValueError(
+            'Kontrol checkbox VML tidak ditemukan: '
+            + ', '.join(sorted(missing))
+        )
+    return _serialize_xml(document)
 
 
 def _insert_rows(document, operation: dict) -> None:

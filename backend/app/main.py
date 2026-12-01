@@ -381,7 +381,10 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
             allowed_option_keys,
         )
         for field in [*analysis['fields'], *analysis['headers']]:
-            if field['key'] in normalized_options:
+            if (
+                field['key'] in normalized_options
+                and field.get('source') != 'form_control'
+            ):
                 field['options'] = normalized_options[field['key']]
             if field.get('input_type') == 'checkbox' and not field.get('options'):
                 raise ValueError(
@@ -473,7 +476,7 @@ def analyze_template(template_id: int, db: Session = Depends(get_db)) -> dict:
 
 def _load_template_analysis(template: Template, template_path: Path) -> dict:
     analysis = json.loads(template.analysis_json or '{}')
-    if not isinstance(analysis, dict) or analysis.get('version') != 2:
+    if not isinstance(analysis, dict) or analysis.get('version') != 3:
         analysis = analyze_spreadsheet(template_path)
         template.analysis_json = json.dumps(analysis, ensure_ascii=False)
 
@@ -488,7 +491,7 @@ def _load_template_analysis(template: Template, template_path: Path) -> dict:
     analysis['hidden_fields'] = hidden_fields
     for sheet_analysis in [analysis, *analysis.get('sheets', [])]:
         for field in [*sheet_analysis.get('fields', []), *sheet_analysis.get('headers', [])]:
-            if field['key'] in field_options:
+            if field['key'] in field_options and field.get('source') != 'form_control':
                 field['options'] = field_options[field['key']]
     return analysis
 
@@ -589,7 +592,7 @@ def _spreadsheet_document_source(document: DocumentRecord, db: Session):
 
     saved_form_config = json.loads(document.form_config or '{}')
     analysis = saved_form_config.get('analysis')
-    if not isinstance(analysis, dict) or analysis.get('version') != 2:
+    if not isinstance(analysis, dict) or analysis.get('version') != 3:
         if template:
             analysis = _load_template_analysis(template, source_path)
         else:
