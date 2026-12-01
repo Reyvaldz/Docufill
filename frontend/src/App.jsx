@@ -1131,7 +1131,24 @@ function App() {
     setSaving(true)
     try {
       const { data } = await axios.post(`${API_URL}/templates`, formData)
-      await refreshData()
+      setTemplates((current) => [
+        data,
+        ...current.filter((template) => template.id !== data.id),
+      ])
+      setDashboard((current) => ({
+        ...current,
+        total_templates: current.total_templates + 1,
+      }))
+      if (!returnToTemplatePicker) {
+        setSelectedTemplateDivisionId('all')
+      }
+      let refreshFailed = false
+      try {
+        await refreshData()
+      } catch (error) {
+        refreshFailed = true
+        console.error('Template was uploaded, but the dashboard refresh failed', error)
+      }
       if (data.analysis?.version === 2) {
         if (returnToTemplatePicker && uploadedCategoryId) {
           setSelectedCategoryId(uploadedCategoryId)
@@ -1141,7 +1158,11 @@ function App() {
         setReturnToTemplatePicker(false)
         setDialog(null)
       }
-      setNotice('Template berhasil diunggah.')
+      setNotice(
+        refreshFailed
+          ? 'Template berhasil diunggah dan ditambahkan. Sebagian data lain gagal diperbarui.'
+          : 'Template berhasil diunggah.',
+      )
     } catch (error) {
       console.error('Unable to upload template', error)
       setNotice(error.response?.data?.detail || 'Template gagal diunggah. Silakan coba lagi.')

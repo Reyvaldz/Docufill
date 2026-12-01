@@ -231,8 +231,12 @@ async def upload_template(
         'id': template.id,
         'name': template.name,
         'category_id': template.category_id,
+        'category_name': category.name,
+        'description': template.description,
+        'status': template.status,
         'file_name': template.file_name,
         'version': template.version,
+        'created_at': template.created_at.isoformat() if template.created_at else None,
         'analysis': analysis,
         'custom_fields': [],
         'field_options': {},
@@ -349,16 +353,21 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
         review_analysis = payload.get('review_analysis')
         if review_analysis is not None:
             analysis = _apply_review_analysis(analysis, review_analysis)
-        with tempfile.TemporaryDirectory() as temp_dir:
-            validation_path = Path(temp_dir) / 'template-validation.xlsx'
-            generate_spreadsheet(
-                template_path,
-                validation_path,
-                analysis,
-                {},
-                [{}],
-                custom_fields,
+        if analysis.get('sheet_name') is None and custom_fields:
+            raise ValueError(
+                'Tidak ada sheet Form terdeteksi untuk menempatkan field tambahan.'
             )
+        if analysis.get('sheet_name') is not None:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                validation_path = Path(temp_dir) / 'template-validation.xlsx'
+                generate_spreadsheet(
+                    template_path,
+                    validation_path,
+                    analysis,
+                    {},
+                    [{}],
+                    custom_fields,
+                )
         normalized_fields = [
             {
                 'key': str(field.get('key') or f'custom_{index}'),
