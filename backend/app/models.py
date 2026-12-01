@@ -64,8 +64,11 @@ class EmailTemplate(Base):
     __tablename__ = 'email_templates'
 
     id = Column(Integer, primary_key=True, index=True)
+    document_template_id = Column(Integer, ForeignKey('templates.id'), nullable=True)
     name = Column(String(120), nullable=False)
     recipients = Column(Text, nullable=False, default='[]')
     subject = Column(String(255), nullable=False)
     body = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    document_template = relationship('Template')

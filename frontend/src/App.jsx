@@ -335,13 +335,14 @@ function App() {
   const [folderWorkflowStep, setFolderWorkflowStep] = useState('review')
   const [folderWorkflowError, setFolderWorkflowError] = useState('')
   const [selectedEmailRecipients, setSelectedEmailRecipients] = useState([])
-  const [selectedEmailTemplateId, setSelectedEmailTemplateId] = useState('')
+  const [emailTemplateAppliedKey, setEmailTemplateAppliedKey] = useState('')
   const [emailSubject, setEmailSubject] = useState('')
   const [emailBody, setEmailBody] = useState('')
   const [folderZipBusy, setFolderZipBusy] = useState(false)
   const [newRecipientEmail, setNewRecipientEmail] = useState('')
   const [emailTemplateForm, setEmailTemplateForm] = useState({
     name: '',
+    document_template_id: '',
     recipients: [],
     subject: '{document_name}',
     body: '',
@@ -378,6 +379,10 @@ function App() {
   )
   const categoryTemplates = spreadsheetTemplates.filter(
     (template) => String(template.category_id) === selectedCategoryId,
+  )
+  const matchedEmailTemplate = emailTemplates.find(
+    (template) =>
+      String(template.document_template_id) === String(folderPreview?.template_id),
   )
   const templateDivisions = categories.map((category) => ({
     ...category,
@@ -740,6 +745,7 @@ function App() {
     if (dialog !== 'new-document' || !formTemplateId || documentMode !== 'create') {
       return undefined
     }
+    if (templateAnalysis) return undefined
 
     let active = true
     axios
@@ -777,7 +783,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [dialog, formTemplateId, documentMode])
+  }, [dialog, formTemplateId, documentMode, templateAnalysis])
 
   const exportReport = () => {
     const rows = [
@@ -957,7 +963,7 @@ function App() {
         setFolderWorkflowStep('review')
         setFolderWorkflowError('')
         setSelectedEmailRecipients([])
-        setSelectedEmailTemplateId('')
+        setEmailTemplateAppliedKey('')
         setEmailSubject('')
         setEmailBody('')
         setDialog('folder-workflow')
@@ -967,6 +973,7 @@ function App() {
       } else if (documentMode === 'create') {
         setFolderPreview({
           id: generatedDocument.data.id,
+          template_id: Number(formTemplateId),
           folder_name: null,
           document_name: generatedDocument.data.name || outputName,
           template_name: selectedTemplate?.name || '',
@@ -991,7 +998,7 @@ function App() {
         setFolderWorkflowStep('review')
         setFolderWorkflowError('')
         setSelectedEmailRecipients([])
-        setSelectedEmailTemplateId('')
+        setEmailTemplateAppliedKey('')
         setEmailSubject('')
         setEmailBody('')
         setDialog('folder-workflow')
@@ -1169,7 +1176,7 @@ function App() {
       setFolderWorkflowStep('review')
       setFolderWorkflowError('')
       setSelectedEmailRecipients([])
-      setSelectedEmailTemplateId('')
+      setEmailTemplateAppliedKey('')
       setEmailSubject('')
       setEmailBody('')
       setDialog('folder-workflow')
@@ -1256,25 +1263,29 @@ function App() {
     )
   }
 
-  const selectEmailTemplate = (templateId) => {
-    const selected = emailTemplates.find((template) => String(template.id) === templateId)
-    setSelectedEmailTemplateId(templateId)
-    setSelectedEmailRecipients(selected?.recipients || [])
-    let subject = selected?.subject || ''
-    if (selected && folderPreview?.document_name) {
-      subject = subject.includes('{document_name}')
-        ? subject.replaceAll('{document_name}', folderPreview.document_name)
-        : subject.includes(folderPreview.document_name)
-          ? subject
-          : `${subject.trim()} - ${folderPreview.document_name}`
-    }
-    setEmailSubject(subject)
-    setEmailBody(selected?.body || '')
-  }
-
   const continueToEmail = () => {
+    const applicationKey = `${folderPreview?.id}:${matchedEmailTemplate?.id || 'no-template'}`
+    if (emailTemplateAppliedKey !== applicationKey) {
+      if (matchedEmailTemplate) {
+        setSelectedEmailRecipients(matchedEmailTemplate.recipients || [])
+        let subject = matchedEmailTemplate.subject || ''
+        if (folderPreview?.document_name) {
+          subject = subject.includes('{document_name}')
+            ? subject.replaceAll('{document_name}', folderPreview.document_name)
+            : subject.includes(folderPreview.document_name)
+              ? subject
+              : `${subject.trim()} - ${folderPreview.document_name}`
+        }
+        setEmailSubject(subject)
+        setEmailBody(matchedEmailTemplate.body || '')
+      } else {
+        setSelectedEmailRecipients([])
+        setEmailSubject(folderPreview?.document_name || '')
+        setEmailBody('')
+      }
+      setEmailTemplateAppliedKey(applicationKey)
+    }
     setFolderWorkflowStep('email')
-    setEmailSubject((current) => current.trim() || folderPreview?.document_name || '')
   }
 
   const addEmailRecipient = async (event) => {
@@ -1316,6 +1327,9 @@ function App() {
     setEditingEmailTemplateId(template?.id || null)
     setEmailTemplateForm({
       name: template?.name || '',
+      document_template_id: template?.document_template_id
+        ? String(template.document_template_id)
+        : '',
       recipients: template?.recipients || [],
       subject: template?.subject || '{document_name}',
       body: template?.body || '',
@@ -1912,6 +1926,10 @@ function App() {
                         className="rounded-xl border border-slate-200 bg-slate-50 p-4"
                       >
                         <h4 className="font-semibold text-slate-900">{template.name}</h4>
+                        <p className="mt-1 text-xs font-medium text-brand-700">
+                          {template.document_category_name && `${template.document_category_name} · `}
+                          {template.document_template_name || 'No data template dokumen'}
+                        </p>
                         <p className="mt-2 text-xs text-slate-500">
                           Kepada: {template.recipients.join(', ')}
                         </p>
@@ -2755,34 +2773,36 @@ function App() {
                 )}
               </section>
 
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-semibold text-slate-900">Foto dokumentasi / realisasi</h3>
-                  <span className="text-xs text-slate-500">{folderPreview.photos.length} foto</span>
-                </div>
-                {folderPreview.photos.length ? (
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {folderPreview.photos.map((photo) => (
-                      <figure key={photo.name} className="overflow-hidden rounded-xl border border-slate-200">
-                        <a href={apiAssetUrl(photo.url)} target="_blank" rel="noreferrer">
-                          <img
-                            src={apiAssetUrl(photo.url)}
-                            alt={photo.name}
-                            className="h-48 w-full bg-slate-100 object-contain"
-                          />
-                        </a>
-                        <figcaption className="truncate px-3 py-2 text-xs text-slate-600">
-                          {photo.name}
-                        </figcaption>
-                      </figure>
-                    ))}
+              {folderPreview.folder_name && (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-slate-900">Foto dokumentasi / realisasi</h3>
+                    <span className="text-xs text-slate-500">{folderPreview.photos.length} foto</span>
                   </div>
-                ) : (
-                  <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
-                    Tidak ada foto di folder ini.
-                  </p>
-                )}
-              </section>
+                  {folderPreview.photos.length ? (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {folderPreview.photos.map((photo) => (
+                        <figure key={photo.name} className="overflow-hidden rounded-xl border border-slate-200">
+                          <a href={apiAssetUrl(photo.url)} target="_blank" rel="noreferrer">
+                            <img
+                              src={apiAssetUrl(photo.url)}
+                              alt={photo.name}
+                              className="h-48 w-full bg-slate-100 object-contain"
+                            />
+                          </a>
+                          <figcaption className="truncate px-3 py-2 text-xs text-slate-600">
+                            {photo.name}
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
+                      Tidak ada foto di folder ini.
+                    </p>
+                  )}
+                </section>
+              )}
 
               {folderWorkflowError && (
                 <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
@@ -2823,21 +2843,17 @@ function App() {
                   {folderWorkflowError}
                 </p>
               )}
-              <label className="block text-sm font-medium text-slate-700">
-                Gunakan template email
-                <select
-                  value={selectedEmailTemplateId}
-                  onChange={(event) => selectEmailTemplate(event.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                >
-                  <option value="">Tulis email tanpa template</option>
-                  {emailTemplates.map((template) => (
-                    <option key={template.id} value={template.id}>
-                      {template.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {matchedEmailTemplate ? (
+                <p className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900">
+                  Template email otomatis: <strong>{matchedEmailTemplate.name}</strong>
+                </p>
+              ) : (
+                <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  No data template email untuk dokumen{' '}
+                  <strong>{folderPreview.template_name}</strong>. Isi email secara manual atau
+                  tambahkan template email untuk template dokumen ini.
+                </p>
+              )}
 
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium text-slate-700">Kirim kepada</legend>
@@ -2960,6 +2976,44 @@ function App() {
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
               />
+            </label>
+            <label className="block text-sm font-medium text-slate-700">
+              Template dokumen terkait
+              <select
+                required
+                value={emailTemplateForm.document_template_id}
+                onChange={(event) =>
+                  setEmailTemplateForm((current) => ({
+                    ...current,
+                    document_template_id: event.target.value,
+                  }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+              >
+                <option value="">Pilih template dokumen</option>
+                {spreadsheetTemplates.map((template) => {
+                  const linkedElsewhere = emailTemplates.some(
+                    (emailTemplate) =>
+                      String(emailTemplate.id) !== String(editingEmailTemplateId) &&
+                      String(emailTemplate.document_template_id) === String(template.id),
+                  )
+                  return (
+                    <option
+                      key={template.id}
+                      value={template.id}
+                      disabled={linkedElsewhere}
+                    >
+                      {template.category_name || 'Tanpa divisi'} · {template.name}
+                      {linkedElsewhere ? ' (sudah dipakai)' : ''}
+                    </option>
+                  )
+                })}
+              </select>
+              {!spreadsheetTemplates.length && (
+                <span className="mt-1 block text-xs font-normal text-amber-800">
+                  Belum ada template Excel yang dapat dipasangkan.
+                </span>
+              )}
             </label>
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium text-slate-700">Penerima default</legend>

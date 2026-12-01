@@ -102,6 +102,17 @@ def startup_event() -> None:
             connection.execute(
                 text("ALTER TABLE templates ADD COLUMN hidden_fields TEXT NOT NULL DEFAULT '[]'")
             )
+    email_template_columns = {
+        column['name'] for column in inspect(engine).get_columns('email_templates')
+    }
+    if 'document_template_id' not in email_template_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    'ALTER TABLE email_templates ADD COLUMN document_template_id '
+                    'INTEGER REFERENCES templates(id)'
+                )
+            )
     document_columns = {column['name'] for column in inspect(engine).get_columns('documents')}
     if 'folder_name' not in document_columns:
         with engine.begin() as connection:
@@ -508,7 +519,6 @@ def get_document_form(document_id: int, db: Session = Depends(get_db)) -> dict:
     return {
         'id': document.id,
         'name': document.name,
-        'template_id': document.template_id,
         'template_name': template.name if template else document.template_name,
         'analysis': analysis,
         **data,
@@ -1033,6 +1043,7 @@ def get_document_folder_preview(document_id: int, db: Session = Depends(get_db))
 
     return {
         'id': document.id,
+        'template_id': document.template_id,
         'folder_name': document.folder_name,
         'document_name': document.name,
         'template_name': template.name if template else document.template_name,
@@ -1153,12 +1164,48 @@ def delete_email_recipient(recipient_id: int, db: Session = Depends(get_db)) -> 
     return {'message': 'Alamat email dihapus.'}
 
 
-def _email_template_values(payload: dict, db: Session) -> dict:
+def _email_template_values(
+    payload: dict,
+    db: Session,
+    current_template_id: int | None = None,
+) -> dict:
     name = str(payload.get('name') or '').strip()
+    document_template_id = payload.get('document_template_id')
     subject = payload.get('subject')
     body = payload.get('body')
     if not name or len(name) > 120:
         raise HTTPException(status_code=422, detail='Nama template email wajib diisi (maksimal 120 karakter).')
+    if isinstance(document_template_id, bool) or not isinstance(document_template_id, (int, str)):
+        raise HTTPException(status_code=422, detail='Pilih template dokumen untuk template email.')
+    try:
+        if isinstance(document_template_id, str) and not document_template_id.isdecimal():
+            raise ValueError('Document template ID must contain only digits.')
+        document_template_id = int(document_template_id)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail='Pilih template dokumen untuk template email.',
+        ) from error
+    document_template = db.query(Template).filter(Template.id == document_template_id).first()
+    if (
+        not document_template
+        or not document_template.file_name
+        or Path(document_template.file_name).suffix.lower() != '.xlsx'
+    ):
+        raise HTTPException(status_code=422, detail='Template dokumen Excel tidak ditemukan.')
+    existing_template = (
+        db.query(EmailTemplate)
+        .filter(
+            EmailTemplate.document_template_id == document_template_id,
+            EmailTemplate.id != (current_template_id or -1),
+        )
+        .first()
+    )
+    if existing_template:
+        raise HTTPException(
+            status_code=409,
+            detail='Template dokumen tersebut sudah memiliki template email.',
+        )
     if (
         not isinstance(subject, str)
         or not subject.strip()
@@ -1170,6 +1217,7 @@ def _email_template_values(payload: dict, db: Session) -> dict:
         raise HTTPException(status_code=422, detail='Isi email wajib diisi (maksimal 15.000 karakter).')
     recipients = _validated_saved_recipients(payload.get('recipients'), db)
     return {
+        'document_template_id': document_template_id,
         'name': name,
         'recipients': json.dumps(recipients, ensure_ascii=False),
         'subject': subject.strip(),
@@ -1180,6 +1228,15 @@ def _email_template_values(payload: dict, db: Session) -> dict:
 def _email_template_out(template: EmailTemplate) -> dict:
     return {
         'id': template.id,
+        'document_template_id': template.document_template_id,
+        'document_template_name': (
+            template.document_template.name if template.document_template else None
+        ),
+        'document_category_name': (
+            template.document_template.category.name
+            if template.document_template and template.document_template.category
+            else None
+        ),
         'name': template.name,
         'recipients': json.loads(template.recipients or '[]'),
         'subject': template.subject,
@@ -1209,7 +1266,7 @@ def update_email_template(template_id: int, payload: dict, db: Session = Depends
     template = db.query(EmailTemplate).filter(EmailTemplate.id == template_id).first()
     if not template:
         raise HTTPException(status_code=404, detail='Template email tidak ditemukan.')
-    for key, value in _email_template_values(payload, db).items():
+    for key, value in _email_template_values(payload, db, template_id).items():
         setattr(template, key, value)
     db.commit()
     db.refresh(template)
