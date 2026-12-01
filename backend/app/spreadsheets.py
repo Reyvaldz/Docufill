@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
 from openpyxl.utils.datetime import to_excel
 from openpyxl.styles.numbers import is_date_format
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .spreadsheet_package import write_spreadsheet_package
@@ -190,11 +191,7 @@ def _form_analysis_targets(workbook) -> list[tuple[Worksheet, int, int]]:
 
 def _worksheet_structure(workbook, worksheet: Worksheet) -> dict:
     formulas = [
-        {
-            'cell': cell.coordinate,
-            'formula': cell.value,
-            'number_format': cell.number_format,
-        }
+        _formula_record(cell)
         for cell in worksheet._cells.values()
         if cell.data_type == 'f'
     ]
@@ -313,6 +310,42 @@ def _worksheet_structure(workbook, worksheet: Worksheet) -> dict:
             if value.height is not None or value.hidden
         },
     }
+
+
+def _formula_record(cell: Cell) -> dict:
+    formula = cell.value
+    record = {
+        'cell': cell.coordinate,
+        'number_format': cell.number_format,
+    }
+    if isinstance(formula, ArrayFormula):
+        record.update(
+            {
+                'formula': formula.text,
+                'formula_type': 'array',
+                'ref': formula.ref,
+            }
+        )
+    elif isinstance(formula, DataTableFormula):
+        record.update(
+            {
+                'formula': None,
+                'formula_type': 'data_table',
+                'ref': formula.ref,
+                'attributes': {
+                    'ca': formula.ca,
+                    'dt2D': formula.dt2D,
+                    'dtr': formula.dtr,
+                    'r1': formula.r1,
+                    'r2': formula.r2,
+                    'del1': formula.del1,
+                    'del2': formula.del2,
+                },
+            }
+        )
+    else:
+        record['formula'] = formula
+    return record
 
 
 def _header_footer_record(section) -> dict:

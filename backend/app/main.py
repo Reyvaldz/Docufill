@@ -202,11 +202,13 @@ async def upload_template(
     target_path = TEMPLATE_DIR / safe_name
     temporary_path = TEMPLATE_DIR / f'.{uuid.uuid4().hex}{Path(safe_name).suffix.lower()}'
     analysis = {}
+    analysis_json = '{}'
     try:
         with temporary_path.open('wb') as buffer:
             shutil.copyfileobj(file.file, buffer)
         if Path(safe_name).suffix.lower() == '.xlsx':
             analysis = analyze_spreadsheet(temporary_path)
+        analysis_json = json.dumps(analysis, ensure_ascii=False, allow_nan=False)
         temporary_path.replace(target_path)
     except (OSError, ValueError, InvalidFileException, BadZipFile) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -221,7 +223,7 @@ async def upload_template(
         status='active',
         version=version,
         file_name=safe_name,
-        analysis_json=json.dumps(analysis, ensure_ascii=False),
+        analysis_json=analysis_json,
     )
     db.add(template)
     db.commit()
