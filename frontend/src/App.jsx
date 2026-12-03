@@ -1475,13 +1475,13 @@ function App() {
 
   return (
     <div
-      className={`min-h-screen text-slate-800 ${theme === 'dark' ? 'app-theme-dark' : ''}`}
+      className={`workspace min-h-screen text-slate-800 ${theme === 'dark' ? 'app-theme-dark' : ''}`}
       style={{ ...activeWallpaper, color: wallpaperTextColor }}
     >
       <div className="flex min-h-screen">
-        <aside className="hidden w-72 flex-col justify-between bg-slate-950 p-6 text-slate-100 lg:flex">
+        <aside className="workspace-sidebar hidden lg:flex">
           <div>
-            <div className="mb-10 flex items-center gap-3">
+            <div className="workspace-brand flex items-center gap-3">
               <BrandLogo />
               <div>
                 <p className="text-xs uppercase tracking-[0.22em] text-slate-400">Internal</p>
@@ -1489,7 +1489,7 @@ function App() {
               </div>
             </div>
 
-            <nav className="space-y-2" aria-label="Main navigation">
+            <nav className="workspace-navigation space-y-1" aria-label="Main navigation">
               {navigation.map((item) => (
                 <button
                   key={item.label}
@@ -1517,9 +1517,9 @@ function App() {
           <p className="text-xs text-slate-500">Personal workspace</p>
         </aside>
 
-        <main className="min-w-0 flex-1 p-4 md:p-8">
+        <main className="workspace-main min-w-0 flex-1">
           <header
-            className="mb-8 border-b pb-6"
+            className="workspace-header"
             style={{
               backgroundColor:
                 wallpaperTextColor === '#f8fafc'
@@ -1529,9 +1529,6 @@ function App() {
                 wallpaperTextColor === '#f8fafc'
                   ? 'rgba(248, 250, 252, 0.28)'
                   : 'rgba(15, 23, 42, 0.16)',
-              borderRadius: '1rem',
-              backdropFilter: 'blur(12px)',
-              padding: '1rem',
             }}
           >
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -1543,7 +1540,7 @@ function App() {
                   DocuFill
                 </p>
                 <h2
-                  className="mt-2 text-3xl font-bold"
+                  className="workspace-title"
                   style={{ color: wallpaperTextColor, textShadow: wallpaperTextShadow }}
                 >
                   {pageTitles[activeSection]}
@@ -1616,7 +1613,7 @@ function App() {
               </div>
             </div>
             <nav
-              className="mt-5 flex gap-2 overflow-x-auto lg:hidden"
+              className="workspace-mobile-nav mt-5 flex gap-2 overflow-x-auto lg:hidden"
               aria-label="Main navigation"
             >
               {navigation.map((item) => (
@@ -1660,17 +1657,16 @@ function App() {
             </div>
           ) : activeSection === 'dashboard' ? (
             <section className="space-y-8">
-              <section className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {stats.map(({ label, value, icon: Icon, accent }) => (
-                  <div key={label} className="rounded-2xl bg-white p-5 shadow-card ring-1 ring-slate-100">
+                  <div key={label} className="workspace-metric card">
                     <div className="mb-4 flex items-center justify-between">
                       <div className={`flex h-11 w-11 items-center justify-center rounded-xl ${accent}`}>
                         <Icon size={18} />
                       </div>
-                      <ArrowUpRight className="text-slate-400" size={16} />
                     </div>
                     <p className="text-sm text-slate-500">{label}</p>
-                    <p className="mt-3 text-3xl font-bold text-slate-900">{value}</p>
+                    <p className="mt-1 text-3xl font-semibold tabular-nums text-slate-900">{value}</p>
                   </div>
                 ))}
               </section>
@@ -1846,7 +1842,7 @@ function App() {
                         {division.templates.map((template) => (
                           <div
                             key={template.id}
-                            className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
+                            className="workspace-template-tile rounded-2xl border border-slate-200 bg-slate-50 p-4"
                           >
                             <div className="mb-3 flex items-center justify-between">
                               <span className="rounded-full bg-brand-100 px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-700">
@@ -1969,7 +1965,7 @@ function App() {
                     value={newRecipientEmail}
                     onChange={(event) => setNewRecipientEmail(event.target.value)}
                     placeholder="nama@contoh.com"
-                    className="min-w-64 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="min-w-0 basis-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <button
                     type="submit"
@@ -2015,7 +2011,7 @@ function App() {
                     {emailTemplates.map((template) => (
                       <article
                         key={template.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+                        className="workspace-template-tile rounded-xl border border-slate-200 bg-slate-50 p-4"
                       >
                         <h4 className="font-semibold text-slate-900">{template.name}</h4>
                         <p className="mt-1 text-xs font-medium text-brand-700">

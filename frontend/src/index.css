@@ -183,3 +183,292 @@ input[type='number']::-webkit-outer-spin-button {
 .app-theme-dark [class~='hover:bg-red-50']:hover {
   background-color: rgba(239, 68, 68, 0.24);
 }
+
+/* Shared workspace surfaces and controls. */
+.workspace {
+  --surface: #fff;
+  --surface-subtle: #f5f8fa;
+  --line: #dce5ec;
+  --ink: #162638;
+  --muted: #526477;
+  --accent: #0a6361;
+  --accent-hover: #084e4d;
+  --accent-soft: #e5f4f0;
+  --focus: #087f78;
+  --surface-shadow: 0 2px 4px rgb(13 34 51 / 4%), 0 8px 24px rgb(13 34 51 / 5%);
+}
+
+.workspace.app-theme-dark {
+  --surface: #172332;
+  --surface-subtle: #1d2c3c;
+  --line: #384b60;
+  --ink: #f0f5fb;
+  --muted: #b3c2d2;
+  --accent: #126b65;
+  --accent-hover: #0a5754;
+  --accent-soft: #203e45;
+  --focus: #6fe1d2;
+  --surface-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+}
+
+.workspace-sidebar {
+  position: sticky;
+  top: 0;
+  width: 15rem;
+  height: 100vh;
+  height: 100dvh;
+  flex: 0 0 15rem;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow-y: auto;
+  padding: 1.5rem 1rem;
+  color: #edf5fc;
+  background: #142332;
+  border-inline-end: 1px solid #28384a;
+}
+
+.workspace-brand {
+  margin: 0 .35rem 1.5rem;
+  padding-block: .25rem 1.25rem;
+  border-bottom: 1px solid #334557;
+}
+
+.workspace-navigation button {
+  min-height: 2.75rem;
+  color: #c6d3df;
+}
+
+.workspace-navigation button[aria-current='page'] {
+  color: #f6fffc;
+  background: #23434d;
+  box-shadow: inset 3px 0 #64d4bc;
+}
+
+.workspace-sidebar > p {
+  margin: 1rem .75rem 0;
+  color: #a7b8c9;
+}
+
+.workspace-main {
+  max-width: 100rem;
+  margin-inline: auto;
+  padding: clamp(.75rem, 2.7vw, 2.5rem);
+}
+
+.workspace-header {
+  margin-bottom: clamp(1rem, 2.5vw, 2rem);
+  padding: clamp(1rem, 2.3vw, 1.75rem);
+  border: 1px solid;
+  border-radius: 1.125rem;
+  box-shadow: var(--surface-shadow);
+  backdrop-filter: blur(12px);
+}
+
+.workspace-title {
+  margin-top: .3rem;
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+
+.workspace-mobile-nav {
+  flex-wrap: wrap;
+  padding: .25rem;
+}
+
+.workspace-mobile-nav button {
+  min-height: 2.5rem;
+}
+
+.workspace-mobile-nav button[aria-current='page'] {
+  color: white;
+  background: var(--accent);
+}
+
+.workspace .card,
+.workspace [class~='shadow-card'] {
+  background-color: var(--surface);
+  box-shadow: var(--surface-shadow);
+  --tw-ring-color: var(--line);
+}
+
+.workspace .card {
+  min-width: 0;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  overflow-wrap: anywhere;
+}
+
+.workspace .workspace-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.workspace-metric > div {
+  margin-bottom: .65rem;
+}
+
+.workspace :is(.text-slate-900, .text-slate-800) {
+  color: var(--ink);
+}
+
+.workspace :is(.text-slate-500, .text-slate-600) {
+  color: var(--muted);
+}
+
+.workspace :is(.border-slate-100, .border-slate-200) {
+  border-color: var(--line);
+}
+
+.workspace :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.workspace :is(button, a) {
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.workspace :is(button, a).bg-brand-600 {
+  background-color: var(--accent);
+  --tw-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+  --tw-shadow-colored: var(--tw-shadow);
+}
+
+.workspace :is(button, a).bg-brand-600:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.workspace :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+  max-width: 100%;
+}
+
+.workspace input:is([type='checkbox'], [type='radio']) {
+  accent-color: var(--accent);
+}
+
+.workspace [role='tablist'] {
+  gap: .3rem;
+  padding: .3rem;
+  border: 1px solid var(--line);
+  border-radius: .85rem;
+  background: var(--surface);
+}
+
+.workspace [role='tab'] {
+  border: 0;
+  border-radius: .6rem;
+}
+
+.workspace [role='tab'][aria-selected='true'] {
+  background: var(--accent-soft);
+}
+
+.workspace .overflow-x-auto:has(> table) {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+}
+
+.workspace table {
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace th {
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+
+.workspace :is(th, td) {
+  padding: .75rem .85rem;
+  vertical-align: top;
+}
+
+.workspace tbody tr:hover {
+  background: var(--surface-subtle);
+}
+
+.workspace td button:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+.workspace div:has(> [role='dialog']) {
+  padding: clamp(.5rem, 2vw, 1.5rem);
+  backdrop-filter: blur(3px);
+}
+
+.workspace [role='dialog'] {
+  max-height: 90dvh;
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.workspace [role='dialog'] > div:first-child {
+  gap: .75rem;
+  padding-bottom: .85rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace [role='dialog'] > div:first-child > button {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 2.5rem;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+
+.workspace [role='dialog'] > div:first-child > button:hover {
+  background: var(--surface-subtle);
+}
+
+.workspace .workspace-template-tile {
+  min-width: 0;
+  background: var(--surface-subtle);
+  padding: 1rem;
+}
+
+.workspace-template-tile :is(h4, p) {
+  overflow-wrap: anywhere;
+}
+
+.workspace [role='dialog'] :is(input:not([type='checkbox'], [type='radio']), select) {
+  min-height: 2.5rem;
+}
+
+.workspace input::file-selector-button {
+  margin-inline-end: .65rem;
+  border: 0;
+  border-radius: .4rem;
+  background: var(--accent-soft);
+  color: var(--ink);
+  padding: .35rem .5rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 639px) {
+  .workspace input:not([type='checkbox'], [type='radio']),
+  .workspace select,
+  .workspace textarea {
+    font-size: 1rem;
+  }
+
+  .workspace [role='dialog'] .justify-end.gap-3 {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+
+  .workspace :is(button, a) { transition: none; }
+}
