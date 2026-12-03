@@ -18,6 +18,7 @@ from docx import Document as DocxDocument
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
+from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
@@ -36,6 +37,7 @@ from .spreadsheets import (
     analyze_spreadsheet,
     extract_spreadsheet_data,
     generate_spreadsheet,
+    normalize_merged_analysis,
 )
 
 dictConfig(
@@ -489,6 +491,12 @@ def _load_template_analysis(template: Template, template_path: Path) -> dict:
     ]
     analysis['field_options'] = field_options
     analysis['hidden_fields'] = hidden_fields
+    workbook = load_workbook(template_path)
+    try:
+        normalize_merged_analysis(analysis, workbook)
+    finally:
+        workbook.close()
+
     for sheet_analysis in [analysis, *analysis.get('sheets', [])]:
         for field in [*sheet_analysis.get('fields', []), *sheet_analysis.get('headers', [])]:
             if field['key'] in field_options and field.get('source') != 'form_control':

@@ -973,10 +973,6 @@ def _analyze_worksheet(
             target_column = _merged_right_edge(row_index, column_index, merged_ranges) + 1
             while target_column <= max_column:
                 target_cell = worksheet.cell(row_index, target_column)
-                target_anchor = _merged_anchor(row_index, target_column, merged_ranges)
-                if target_anchor is not None and target_anchor != target_cell.coordinate:
-                    target_column += 1
-                    continue
                 if target_cell.value not in (None, '') and not include_existing_fields:
                     break
                 if target_cell.coordinate not in seen_targets:
@@ -1019,6 +1015,10 @@ def _analyze_worksheet(
                     seen_targets.add(target_cell.coordinate)
                 break
 
+    merged_field_warnings = _normalize_merged_field_targets(
+        worksheet,
+        [*fields, *headers],
+    )
     diagnostics = []
     footer_row = _find_total_row(worksheet, header_row, max_column, end_row) if headers else None
     first_item_row = header_row + 1
@@ -1088,7 +1088,7 @@ def _analyze_worksheet(
             }
             for checkbox in checkbox_cells
             if checkbox['cell'] not in mapped_checkbox_cells
-        ],
+        ] + merged_field_warnings,
     }
 
 
@@ -1534,7 +1534,11 @@ def extract_spreadsheet_data(
         }
         fields = {}
         for field in analysis['fields']:
-            value = worksheet.cell(field['row'], field['column']).value
+            target_cell, _ = _merged_cell_target(
+                worksheet,
+                field.get('input_cell') or worksheet.cell(field['row'], field['column']),
+            )
+            value = target_cell.value
             if field.get('source') == 'form_control':
                 options = field.get('options', [])
                 fields[field['key']] = [
@@ -1581,7 +1585,8 @@ def extract_spreadsheet_data(
         custom_fields = []
         if configured_custom_fields:
             for field in configured_custom_fields:
-                value = worksheet[field['cell']].value
+                target_cell, _ = _merged_cell_target(worksheet, field['cell'])
+                value = target_cell.value
                 if field.get('input_type') == 'checkbox':
                     value = _extract_checkbox_selection(
                         value,
@@ -1607,9 +1612,11 @@ def extract_spreadsheet_data(
                     {
                         'key': key,
                         'label': label,
-                        'cell': cell,
+                        'cell': _merged_cell_target(worksheet, cell)[0].coordinate,
                         'input_type': input_type or 'text',
-                        'value': _serialize_cell_value(worksheet[cell].value),
+                        'value': _serialize_cell_value(
+                            _merged_cell_target(worksheet, cell)[0].value
+                        ),
                     }
                 )
         return {'fields': fields, 'items': items, 'custom_fields': custom_fields}
@@ -1633,12 +1640,134 @@ def _merged_right_edge(row: int, column: int, merged_ranges: list[dict]) -> int:
     return column
 
 
-def _merged_anchor(row: int, column: int, merged_ranges: list[dict]) -> str | None:
-    for merged_range in merged_ranges:
-        min_col, min_row, max_col, max_row = merged_range['bounds']
-        if min_row <= row <= max_row and min_col <= column <= max_col:
-            return merged_range['anchor']
-    return None
+def _merged_cell_target(
+    worksheet: Worksheet,
+    cell_reference: str | Cell | MergedCell,
+    unmerged_rows: set[int] | None = None,
+    prototype_row: int | None = None,
+) -> tuple[Cell, str | None]:
+    cell = worksheet[cell_reference] if isinstance(cell_reference, str) else cell_reference
+    # Rows inserted before a merged footer are unmerged destinations in the output.
+    if unmerged_rows and cell.row in unmerged_rows:
+        if isinstance(cell, MergedCell):
+            target_cell = Cell(worksheet, row=cell.row, column=cell.column)
+            if prototype_row:
+                target_cell.number_format = worksheet.cell(
+                    prototype_row,
+                    cell.column,
+                ).number_format
+            return target_cell, None
+        return cell, None
+
+    containing_range = next(
+        (
+            merged_range
+            for merged_range in worksheet.merged_cells.ranges
+            if cell.coordinate in merged_range
+        ),
+        None,
+    )
+    if isinstance(cell, MergedCell):
+        if containing_range is None:
+            raise ValueError(f'Sel gabungan {cell.coordinate} tidak memiliki range yang valid.')
+        cell = worksheet.cell(containing_range.min_row, containing_range.min_col)
+    return cell, str(containing_range) if containing_range is not None else None
+
+
+def _normalize_merged_field_targets(
+    worksheet: Worksheet,
+    fields: list[dict],
+) -> list[dict]:
+    fields_by_merged_range = {}
+    for field in fields:
+        cell_key = next(
+            (
+                key
+                for key in ('input_cell', 'prototype_cell', 'cell')
+                if key in field
+            ),
+            None,
+        )
+        cell_reference = field.get(cell_key) if cell_key else None
+        if not cell_reference:
+            cell_reference = worksheet.cell(field['row'], field['column']).coordinate
+        target_cell, merged_range = _merged_cell_target(worksheet, cell_reference)
+        if cell_key:
+            field[cell_key] = target_cell.coordinate
+        if cell_key == 'input_cell':
+            field['row'] = target_cell.row
+            field['column'] = target_cell.column
+        elif cell_key == 'prototype_cell':
+            field['column'] = target_cell.column
+        if merged_range:
+            field['merged_range'] = merged_range
+            fields_by_merged_range.setdefault(merged_range, []).append(field)
+        else:
+            field.pop('merged_range', None)
+
+    return [
+        {
+            'kind': 'merged_field_collision',
+            'cell': next(
+                fields_in_range[0][key]
+                for key in ('input_cell', 'prototype_cell', 'cell')
+                if key in fields_in_range[0]
+            ),
+            'ranges': [merged_range],
+            'message': (
+                f"Field/kolom {', '.join(field['label'] for field in fields_in_range)} "
+                f"menggunakan area gabungan {merged_range} yang sama. "
+                'Satu nilai akan menimpa nilai lainnya; sesuaikan field sebelum membuat dokumen.'
+            ),
+        }
+        for merged_range, fields_in_range in fields_by_merged_range.items()
+        if len(fields_in_range) > 1
+    ]
+
+
+def normalize_merged_analysis(analysis: dict, workbook) -> None:
+    sheet_analyses = [analysis, *analysis.get('sheets', [])]
+    for sheet_analysis in sheet_analyses:
+        sheet_name = sheet_analysis.get('sheet_name')
+        if sheet_name not in workbook.sheetnames:
+            continue
+        worksheet = workbook[sheet_name]
+        fields = [
+            *sheet_analysis.get('fields', []),
+            *sheet_analysis.get('headers', []),
+        ]
+        if sheet_analysis is analysis:
+            fields.extend(analysis.get('custom_fields', []))
+        warnings = _normalize_merged_field_targets(
+            worksheet,
+            fields,
+        )
+        sheet_analysis['unmapped_elements'] = [
+            warning
+            for warning in sheet_analysis.get('unmapped_elements', [])
+            if warning.get('kind') != 'merged_field_collision'
+        ] + warnings
+
+    primary_sheet = next(
+        (
+            sheet_analysis
+            for sheet_analysis in analysis.get('sheets', [])
+            if sheet_analysis.get('sheet_name') == analysis.get('sheet_name')
+        ),
+        None,
+    )
+    if primary_sheet is not None:
+        primary_warnings = primary_sheet['unmapped_elements']
+        custom_field_warnings = [
+            warning
+            for warning in analysis.get('unmapped_elements', [])
+            if warning.get('kind') == 'merged_field_collision'
+            and warning not in primary_warnings
+        ]
+        analysis['fields'] = primary_sheet['fields']
+        analysis['headers'] = primary_sheet['headers']
+        analysis['unmapped_elements'] = primary_sheet['unmapped_elements']
+        analysis['unmapped_elements'].extend(custom_field_warnings)
 
 
 def generate_spreadsheet(
@@ -1682,7 +1811,8 @@ def generate_spreadsheet(
                 or field['key'] in analysis.get('hidden_fields', [])
                 else fields.get(field['key'])
             )
-            target_cell = worksheet[input_cell]
+            target_cell, _ = _merged_cell_target(worksheet, input_cell)
+            input_cell = target_cell.coordinate
             if field.get('source') == 'form_control':
                 options = field.get('options', [])
                 controls = field.get('checkbox_controls', [])
@@ -1778,12 +1908,20 @@ def generate_spreadsheet(
                     for item_index in range(1, len(items))
                 ],
             }
+            inserted_item_rows = set(range(insertion_at, insertion_at + extra_rows))
+        else:
+            inserted_item_rows = set()
 
         if headers and first_item_row:
             for row_index in range(first_item_row, first_item_row + capacity):
                 for header in headers:
                     if header['input_type'] == 'sequence' or header.get('editable'):
-                        cell = worksheet.cell(row_index, header['column'])
+                        cell, _ = _merged_cell_target(
+                            worksheet,
+                            worksheet.cell(row_index, header['column']),
+                            inserted_item_rows,
+                            prototype_row,
+                        )
                         cell.value = None
                         updates.setdefault(analysis['sheet_name'], {})[cell.coordinate] = None
 
@@ -1791,9 +1929,10 @@ def generate_spreadsheet(
             input_cell = field.get('input_cell')
             if not input_cell:
                 input_cell = worksheet.cell(field['row'], field['column']).coordinate
-            updates.setdefault(analysis['sheet_name'], {})[input_cell] = _output_cell_value(
-                worksheet[input_cell]
-            )
+            target_cell, _ = _merged_cell_target(worksheet, input_cell)
+            updates.setdefault(analysis['sheet_name'], {})[
+                target_cell.coordinate
+            ] = _output_cell_value(target_cell)
 
         for index, field in enumerate(custom_fields, start=1):
             if not isinstance(field, dict):
@@ -1816,22 +1955,23 @@ def generate_spreadsheet(
                 raise ValueError(f'Alamat sel tidak valid untuk field {label}.') from error
             if target_row > 1_048_576 or target_column > 16_384:
                 raise ValueError(f'Alamat sel {cell_reference} berada di luar batas Excel.')
-            target_cell = worksheet.cell(target_row, target_column)
+            target_cell, _ = _merged_cell_target(
+                worksheet,
+                worksheet.cell(target_row, target_column),
+            )
+            cell_reference = target_cell.coordinate
             if target_cell.coordinate in seen_custom_cells:
                 raise ValueError(f'Alamat sel {cell_reference} dipakai lebih dari satu field.')
+            metadata_cells = {
+                _merged_cell_target(worksheet, metadata['cell'])[0].coordinate
+                for metadata in _read_custom_field_metadata(workbook)
+            }
             if target_cell.value not in (None, '') and not (
-                target_cell.coordinate in {
-                    field.get('cell') for field in _read_custom_field_metadata(workbook)
-                }
+                target_cell.coordinate in metadata_cells
             ):
                 raise ValueError(
                     f'Sel {cell_reference} sudah berisi data. Pilih sel kosong pada template.'
                 )
-            for merged_range in worksheet.merged_cells.ranges:
-                if target_cell.coordinate in merged_range and target_cell.coordinate != merged_range.start_cell.coordinate:
-                    raise ValueError(
-                        f'Gunakan sel awal area gabungan {merged_range.start_cell.coordinate} untuk field {label}.'
-                    )
 
             if input_type == 'checkbox':
                 target_cell.value = _render_option_checkbox_selection(
@@ -1856,31 +1996,30 @@ def generate_spreadsheet(
             row_index = first_item_row + item_index
             for header in headers:
                 if header['input_type'] == 'sequence':
-                    cell_reference = worksheet.cell(
-                        row_index,
-                        header['column'],
-                    ).coordinate
+                    target_cell, _ = _merged_cell_target(
+                        worksheet,
+                        worksheet.cell(row_index, header['column']),
+                        inserted_item_rows,
+                        prototype_row,
+                    )
+                    cell_reference = target_cell.coordinate
                     updates.setdefault(analysis['sheet_name'], {})[
                         cell_reference
                     ] = item_index + 1
             for key, column_index in columns.items():
                 header = next(header for header in headers if header['key'] == key)
-                target_cell = worksheet.cell(row_index, column_index)
-                if isinstance(target_cell, MergedCell):
-                    target_cell = Cell(
-                        worksheet,
-                        row=row_index,
-                        column=column_index,
-                    )
-                    if prototype_row:
-                        target_cell.number_format = worksheet.cell(
-                            prototype_row,
-                            column_index,
-                        ).number_format
+                target_cell, _ = _merged_cell_target(
+                    worksheet,
+                    worksheet.cell(row_index, column_index),
+                    inserted_item_rows,
+                    prototype_row,
+                )
                 _set_input_value(
                     target_cell,
                     item.get(key),
                     header.get('input_type', 'text'),
+                    inserted_item_rows,
+                    prototype_row,
                 )
                 updates.setdefault(analysis['sheet_name'], {})[
                     target_cell.coordinate
@@ -2025,7 +2164,19 @@ def _extract_checkbox_selection(value: object, field: dict) -> list[str]:
     return selected
 
 
-def _set_input_value(cell, value, input_type: str = 'text') -> None:
+def _set_input_value(
+    cell,
+    value,
+    input_type: str = 'text',
+    unmerged_rows: set[int] | None = None,
+    prototype_row: int | None = None,
+) -> None:
+    cell, _ = _merged_cell_target(
+        cell.parent,
+        cell,
+        unmerged_rows,
+        prototype_row,
+    )
     if value in (None, ''):
         cell.value = None
         return
