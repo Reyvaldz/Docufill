@@ -3787,7 +3787,7 @@ function App() {
                       Jenis
                       <select
                         value={field.input_type || 'text'}
-                        onChange={(event) =>
+                        onChange={(event) => {
                           setTemplateCustomFields((current) =>
                             current.map((item, itemIndex) =>
                               itemIndex === index
@@ -3802,7 +3802,7 @@ function App() {
                               return next
                             })
                           }
-                        }
+                        }}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                       >
                         <option value="text">Teks</option>
