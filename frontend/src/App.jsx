@@ -145,6 +145,7 @@ function getWallpaperTextColor(image) {
 
 function FieldOptionsEditor({
   label,
+  inputType,
   options,
   onChange,
   templates = [],
@@ -319,8 +320,12 @@ function FieldOptionsEditor({
       )}
       <p className="text-xs text-slate-500">
         {fieldOptions.length
-          ? 'Pilihan ini muncul sebagai dropdown. Baris kosong tidak disimpan.'
-          : 'Belum ada opsi; field tetap bisa diisi manual.'}
+          ? inputType === 'checkbox'
+            ? 'Pilihan ini muncul sebagai kotak centang.'
+            : 'Pilihan ini muncul sebagai dropdown. Baris kosong tidak disimpan.'
+          : inputType === 'checkbox'
+            ? 'Tambahkan minimal satu opsi untuk kotak centang.'
+            : 'Belum ada opsi; field tetap bisa diisi manual.'}
       </p>
     </div>
   )
@@ -2687,7 +2692,7 @@ function App() {
                             className="block text-sm font-medium text-slate-700"
                           >
                             {field.label}
-                            {field.options?.length ? (
+                            {field.input_type === 'select' && field.options?.length ? (
                               <select
                                 required={
                                   documentMode === 'create' &&
@@ -3450,7 +3455,7 @@ function App() {
                                   <option value="date">Tanggal</option>
                                   <option value="number">Angka</option>
                                   <option value="select">Dropdown</option>
-                                  <option value="checkbox">Kotak pilihan</option>
+                                  <option value="checkbox">Kotak centang</option>
                                 </select>
                               )}
                               <button
@@ -3502,6 +3507,7 @@ function App() {
                             {field.source !== 'form_control' && (
                               <FieldOptionsEditor
                                 label={field.label}
+                                inputType={field.input_type}
                                 options={templateFieldOptions[field.key] ?? field.options}
                                 templates={spreadsheetTemplates}
                                 currentTemplateId={editingTemplateId}
@@ -3538,7 +3544,8 @@ function App() {
                                 </span>
                               ))}
                             </span>
-                          ) : (templateFieldOptions[field.key] ?? field.options)?.length ? (
+                          ) : field.input_type === 'select' &&
+                            (templateFieldOptions[field.key] ?? field.options)?.length ? (
                             <select
                               disabled
                               className="mt-1 w-full rounded-lg border border-brand-300 bg-white px-3 py-2 disabled:opacity-100"
@@ -3666,6 +3673,7 @@ function App() {
                             {header.editable && (
                               <FieldOptionsEditor
                                 label={header.label}
+                                inputType={header.input_type}
                                 options={templateFieldOptions[header.key] ?? header.options}
                                 templates={spreadsheetTemplates}
                                 currentTemplateId={editingTemplateId}
@@ -3759,19 +3767,22 @@ function App() {
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                       />
                     </label>
-                    <FieldOptionsEditor
-                      label={field.label}
-                      options={templateFieldOptions[field.key]}
-                      templates={spreadsheetTemplates}
-                      currentTemplateId={editingTemplateId}
-                      currentTemplateOptions={templateFieldOptions}
-                      onChange={(options) =>
-                        setTemplateFieldOptions((current) => ({
-                          ...current,
-                          [field.key]: options,
-                        }))
-                      }
-                    />
+                    {['select', 'checkbox'].includes(field.input_type) && (
+                      <FieldOptionsEditor
+                        label={field.label}
+                        inputType={field.input_type}
+                        options={templateFieldOptions[field.key]}
+                        templates={spreadsheetTemplates}
+                        currentTemplateId={editingTemplateId}
+                        currentTemplateOptions={templateFieldOptions}
+                        onChange={(options) =>
+                          setTemplateFieldOptions((current) => ({
+                            ...current,
+                            [field.key]: options,
+                          }))
+                        }
+                      />
+                    )}
                     <label className="text-sm font-medium text-slate-700">
                       Jenis
                       <select
@@ -3784,6 +3795,13 @@ function App() {
                                 : item,
                             ),
                           )
+                          if (!['select', 'checkbox'].includes(event.target.value)) {
+                            setTemplateFieldOptions((current) => {
+                              const next = { ...current }
+                              delete next[field.key]
+                              return next
+                            })
+                          }
                         }
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                       >
@@ -3791,7 +3809,7 @@ function App() {
                         <option value="date">Tanggal</option>
                         <option value="number">Angka</option>
                         <option value="select">Dropdown</option>
-                        <option value="checkbox">Kotak pilihan</option>
+                        <option value="checkbox">Kotak centang</option>
                       </select>
                     </label>
                     <button
