@@ -6,6 +6,7 @@ import { requestWord, saveDownload } from '../utils/wordTemplates.js'
 const fieldClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
 const primaryClass = 'inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50'
 const secondaryClass = 'inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50'
+const skippedField = Symbol('skippedField')
 const types = {
   text: 'Teks', textarea: 'Teks panjang', number: 'Angka', date: 'Tanggal', time: 'Waktu',
   select: 'Dropdown', radio: 'Radio', checkbox: 'Checkbox', multiselect: 'Multi-select', image: 'Foto',
@@ -138,6 +139,30 @@ function FieldSections({ fields, renderField }) {
   ))
 }
 
+function SkippableReportField({ field, value, onChange }) {
+  if (field.required) return <ReportField field={field} value={value} onChange={onChange} />
+
+  const skipped = value === skippedField
+  return (
+    <div className="flex min-w-0 items-start justify-between gap-2">
+      <div className="min-w-0 flex-1">
+        {skipped ? (
+          <p className="py-2 text-sm text-slate-500">
+            {field.label} <span className="text-xs">(dilewati)</span>
+          </p>
+        ) : (
+          <ReportField field={field} value={value} onChange={onChange} />
+        )}
+      </div>
+      <button type="button" aria-label={(skipped ? 'Tampilkan lagi ' : 'Lewati ') + field.label}
+        className="shrink-0 rounded-md px-2 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+        onClick={() => onChange(skipped ? undefined : skippedField)}>
+        {skipped ? 'Tampilkan lagi' : 'Lewati'}
+      </button>
+    </div>
+  )
+}
+
 export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSaved }) {
   const [master, setMaster] = useState(initialMaster)
   const [values, setValues] = useState({})
@@ -193,11 +218,13 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
     event.preventDefault()
     perform(async () => {
       const photos = []
-      const encode = (data) => Object.fromEntries(Object.entries(data).map(([key, value]) => {
-        if (!(value instanceof File)) return [key, value]
-        photos.push(value)
-        return [key, photos.length - 1]
-      }))
+      const encode = (data) => Object.fromEntries(Object.entries(data)
+        .filter(([, value]) => value !== skippedField)
+        .map(([key, value]) => {
+          if (!(value instanceof File)) return [key, value]
+          photos.push(value)
+          return [key, photos.length - 1]
+        }))
       const payload = {
         fields: encode(values),
         groups: Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, rows.map((row) => encode(row.values))])),
@@ -208,7 +235,8 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
       const result = await request('/templates/' + master.id + '/generate', {
         method: 'post', data: form, responseType: 'blob',
       })
-      saveDownload(result, (values.report_title || master.name).replace(/[\\/:*?"<>|]/g, '-') + '.docx')
+      const title = typeof values.report_title === 'string' ? values.report_title.trim() : ''
+      saveDownload(result, (title || master.name).replace(/[\\/:*?"<>|]/g, '-') + '.docx')
       setNotice('Laporan Word berhasil dibuat.')
     })
   }
@@ -272,7 +300,7 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
           <form className="space-y-4" onSubmit={generate}>
             {status}
             <FieldSections fields={master.fields} renderField={(field) => (
-              <ReportField key={field.key} field={field} value={values[field.key]}
+              <SkippableReportField key={field.key} field={field} value={values[field.key]}
                 onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))} />
             )} />
             {master.groups.map((group) => (
@@ -286,7 +314,7 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
                         onClick={() => updateRows(group.key, (rows) => rows.filter((item) => item.id !== row.id))}>Hapus entri</button>
                     </div>
                     <FieldSections fields={group.fields} renderField={(field) => (
-                      <ReportField key={field.key} field={field} value={row.values[field.key]}
+                      <SkippableReportField key={field.key} field={field} value={row.values[field.key]}
                         onChange={(value) => updateRows(group.key, (rows) => rows.map((item) => item.id === row.id
                           ? { ...item, values: { ...item.values, [field.key]: value } } : item))} />
                     )} />
