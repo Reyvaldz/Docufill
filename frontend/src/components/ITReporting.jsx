@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import axios from 'axios'
-import { Download, FileText, Plus, Trash2 } from 'lucide-react'
+import { Download, Plus } from 'lucide-react'
 import { Modal } from './Modal.jsx'
+import { requestWord, saveDownload } from '../utils/wordTemplates.js'
 
 const fieldClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
 const primaryClass = 'inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50'
@@ -9,26 +9,6 @@ const secondaryClass = 'inline-flex items-center gap-2 rounded-lg border border-
 const types = {
   text: 'Teks', textarea: 'Teks panjang', number: 'Angka', date: 'Tanggal', time: 'Waktu',
   select: 'Dropdown', radio: 'Radio', checkbox: 'Checkbox', multiselect: 'Multi-select', image: 'Foto',
-}
-
-function workspaceKey() {
-  const stored = localStorage.getItem('docufill.itWorkspace')
-  if (/^[a-f0-9]{64}$/.test(stored || '')) return stored
-  const bytes = crypto.getRandomValues(new Uint8Array(32))
-  const key = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-  localStorage.setItem('docufill.itWorkspace', key)
-  return key
-}
-
-async function saveDownload(response, filename) {
-  const url = URL.createObjectURL(response.data)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function FieldMapping({ field, onChange }) {
@@ -158,32 +138,17 @@ function FieldSections({ fields, renderField }) {
   ))
 }
 
-export default function ITReporting({ apiUrl, picker = false, uploadRequested = false, onExit, onBack }) {
-  const [templates, setTemplates] = useState([])
-  const [dialog, setDialog] = useState('')
-  const [master, setMaster] = useState(null)
+export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSaved }) {
+  const [master, setMaster] = useState(initialMaster)
   const [values, setValues] = useState({})
   const [groups, setGroups] = useState({})
   const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
   function request(path, options) {
-    return axios.request({
-      ...options, url: apiUrl + '/it-reporting' + path,
-      headers: { 'X-IT-Workspace': workspaceKey() },
-    })
+    return requestWord(apiUrl, path, options)
   }
-
-  useEffect(() => {
-    let active = true
-    Promise.resolve().then(() => axios.get(apiUrl + '/it-reporting/templates', { headers: { 'X-IT-Workspace': workspaceKey() } }))
-      .then(({ data }) => { if (active) setTemplates(data) })
-      .catch(() => { if (active) setError('Daftar template Word gagal dimuat.') })
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
-  }, [apiUrl])
 
   async function perform(action) {
     setBusy(true)
@@ -205,38 +170,10 @@ export default function ITReporting({ apiUrl, picker = false, uploadRequested = 
     }
   }
 
-  async function refresh() {
-    const { data } = await request('/templates')
-    setTemplates(data)
-  }
-
-  function openTemplate(id, mode) {
-    perform(async () => {
-      const { data } = await request('/templates/' + id)
-      setMaster(data)
-      setValues({})
-      setGroups({})
-      setDialog(mode)
-    })
-  }
-
-  function upload(event) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
-    perform(async () => {
-      const response = await request('/templates', { method: 'post', data })
-      setMaster(response.data)
-      setDialog('mapping')
-      onExit()
-      await refresh()
-      setNotice('Template diunggah. Tinjau hasil analisis sebelum menggunakannya.')
-    })
-  }
-
   function saveMapping(event) {
     event.preventDefault()
     perform(async () => {
-      await request('/templates/' + master.id + '/mapping', {
+      const { data } = await request('/templates/' + master.id + '/mapping', {
         method: 'put',
         data: {
           ...master,
@@ -244,9 +181,7 @@ export default function ITReporting({ apiUrl, picker = false, uploadRequested = 
           groups: master.groups.map((group) => ({ ...group, fields: group.fields.map(cleanOptions) })),
         },
       })
-      setDialog('')
-      await refresh()
-      setNotice('Pemetaan formulir disimpan.')
+      onSaved(data)
     })
   }
 
@@ -273,7 +208,7 @@ export default function ITReporting({ apiUrl, picker = false, uploadRequested = 
       const result = await request('/templates/' + master.id + '/generate', {
         method: 'post', data: form, responseType: 'blob',
       })
-      await saveDownload(result, (values.report_title || master.name).replace(/[\\/:*?"<>|]/g, '-') + '.docx')
+      saveDownload(result, (values.report_title || master.name).replace(/[\\/:*?"<>|]/g, '-') + '.docx')
       setNotice('Laporan Word berhasil dibuat.')
     })
   }
@@ -283,10 +218,7 @@ export default function ITReporting({ apiUrl, picker = false, uploadRequested = 
   }
 
   function close() {
-    if (busy) return
-    setDialog('')
-    setError('')
-    if (picker || uploadRequested) onExit()
+    if (!busy) onClose()
   }
 
   const status = (
@@ -296,82 +228,9 @@ export default function ITReporting({ apiUrl, picker = false, uploadRequested = 
     </>
   )
 
-  const templateList = loading ? <p role="status" className="text-sm text-slate-600">Memuat template…</p>
-    : templates.length === 0 ? (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
-        <FileText className="mx-auto mb-2" size={22} /> Belum ada template Word di ruang kerja browser ini.
-      </div>
-    ) : (
-      <div className="grid gap-4 lg:grid-cols-2">
-        {templates.map((item) => (
-          <article key={item.id} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <p className="text-xs font-medium text-brand-700">{item.category}</p>
-            <h4 className="mb-3 mt-1 break-words font-semibold text-slate-900">{item.name}</h4>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={primaryClass} disabled={busy} onClick={() => openTemplate(item.id, 'report')}>Gunakan</button>
-              {!picker && (
-                <>
-                  <button type="button" className={secondaryClass} disabled={busy} onClick={() => openTemplate(item.id, 'mapping')}>Review pemetaan</button>
-                  <button type="button" className={secondaryClass} disabled={busy}
-                    onClick={() => perform(async () => saveDownload(await request('/templates/' + item.id + '/download', { responseType: 'blob' }), 'template-it.docx'))}>
-                    <Download size={15} /> Template
-                  </button>
-                  <button type="button" className={secondaryClass} disabled={busy} onClick={() => {
-                    if (window.confirm('Hapus template "' + item.name + '"?')) perform(async () => {
-                      await request('/templates/' + item.id, { method: 'delete' })
-                      await refresh()
-                      setNotice('Template dihapus.')
-                    })
-                  }}>
-                    <Trash2 size={15} /> Hapus
-                  </button>
-                </>
-              )}
-            </div>
-          </article>
-        ))}
-      </div>
-    )
-
   return (
     <>
-      {!picker && (
-        <section className="card space-y-5">
-          <div>
-            <h3 className="text-xl font-semibold text-slate-900">Template Word · IT</h3>
-            <p className="mt-1 text-sm text-slate-600">Pemetaan formulir untuk laporan Troubleshooting, Instalasi, dan Survei.</p>
-          </div>
-          {!dialog && !uploadRequested && status}
-          {templateList}
-        </section>
-      )}
-      {picker && !dialog && (
-        <Modal title="Pilih template Word · IT" onClose={close} wide>
-          <div className="space-y-4">
-            <button type="button" className={secondaryClass} disabled={busy} onClick={onBack}>Kembali pilih jenis dokumen</button>
-            {status}
-            {templateList}
-          </div>
-        </Modal>
-      )}
-      {uploadRequested && !dialog && (
-        <Modal title="Unggah template Word" onClose={close}>
-          <form className="space-y-4" onSubmit={upload}>
-            {status}
-            <label className="block text-sm font-medium text-slate-700">Nama template<input name="name" required maxLength={120} className={fieldClass} /></label>
-            <label className="block text-sm font-medium text-slate-700">Kategori
-              <select name="category" className={fieldClass}>
-                <option>Troubleshooting</option><option>Instalasi</option><option>Survei</option>
-              </select>
-            </label>
-            <label className="block text-sm font-medium text-slate-700">File DOCX
-              <input type="file" name="file" accept=".docx" required className={fieldClass} />
-            </label>
-            <button className={primaryClass} disabled={busy}>{busy ? 'Menganalisis…' : 'Unggah dan analisis'}</button>
-          </form>
-        </Modal>
-      )}
-      {dialog === 'mapping' && master && (
+      {mode === 'mapping' && (
         <Modal title="Review pemetaan Word" onClose={close} wide>
           <form className="space-y-4" onSubmit={saveMapping}>
             {status}
@@ -408,7 +267,7 @@ export default function ITReporting({ apiUrl, picker = false, uploadRequested = 
           </form>
         </Modal>
       )}
-      {dialog === 'report' && master && (
+      {mode === 'report' && (
         <Modal title={'Isi laporan · ' + master.name} onClose={close} wide>
           <form className="space-y-4" onSubmit={generate}>
             {status}

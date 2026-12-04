@@ -24,6 +24,7 @@ import BrandLogo from './components/BrandLogo.jsx'
 import DocumentTable from './components/DocumentTable.jsx'
 import { FormField, Modal, ModalActions } from './components/Modal.jsx'
 import ITReporting from './components/ITReporting.jsx'
+import { requestWord, saveDownload } from './utils/wordTemplates.js'
 import TemplateTabs from './components/TemplateTabs.jsx'
 import {
   buildSubmissionName,
@@ -335,6 +336,8 @@ function FieldOptionsEditor({
 function App() {
   const [dashboard, setDashboard] = useState(defaultDashboard)
   const [templates, setTemplates] = useState([])
+  const [wordTemplates, setWordTemplates] = useState([])
+  const [wordMaster, setWordMaster] = useState(null)
   const [documents, setDocuments] = useState([])
   const [categories, setCategories] = useState([])
   const [emailRecipients, setEmailRecipients] = useState([])
@@ -350,6 +353,7 @@ function App() {
   const [selectedTemplateDivisionId, setSelectedTemplateDivisionId] = useState('all')
   const [returnToTemplatePicker, setReturnToTemplatePicker] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [templateUploadError, setTemplateUploadError] = useState('')
   const [deletingTemplateId, setDeletingTemplateId] = useState(null)
   const [deletingDocumentId, setDeletingDocumentId] = useState(null)
   const [openingDocumentId, setOpeningDocumentId] = useState(null)
@@ -426,13 +430,25 @@ function App() {
   const categoryTemplates = spreadsheetTemplates.filter(
     (template) => String(template.category_id) === selectedCategoryId,
   )
+  const catalogWordTemplates = wordTemplates.map((template) => ({
+    ...template,
+    category_id: (categories.find((category) =>
+      category.name.toLowerCase() === template.category.toLowerCase(),
+    ) || categories.find((category) => category.name.toUpperCase() === 'IT'))?.id,
+    isWord: true,
+  }))
+  const catalogTemplates = [...templates, ...catalogWordTemplates]
+  const pickerTemplates = creationType === 'folder' ? categoryTemplates : [
+    ...categoryTemplates,
+    ...catalogWordTemplates.filter((template) => String(template.category_id) === selectedCategoryId),
+  ]
   const matchedEmailTemplate = emailTemplates.find(
     (template) =>
       String(template.document_template_id) === String(folderPreview?.template_id),
   )
   const templateDivisions = categories.map((category) => ({
     ...category,
-    templates: templates.filter(
+    templates: catalogTemplates.filter(
       (template) => String(template.category_id) === String(category.id),
     ),
   }))
@@ -1143,12 +1159,75 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    let active = true
+    Promise.resolve().then(() => requestWord(API_URL, '/templates'))
+      .then(({ data }) => { if (active) setWordTemplates(data) })
+      .catch(() => { if (active) setNotice('Daftar template Word gagal dimuat.') })
+    return () => { active = false }
+  }, [])
+
+  const updateWordCatalog = (master) => {
+    setWordTemplates((current) => [master, ...current.filter((item) => item.id !== master.id)])
+  }
+
+  const openWordTemplate = async (template, mode) => {
+    try {
+      const { data } = await requestWord(API_URL, '/templates/' + template.id)
+      setWordMaster(data)
+      setDialog(mode)
+    } catch {
+      setNotice('Template Word gagal dibuka.')
+    }
+  }
+
+  const deleteWordTemplate = async (template) => {
+    if (!window.confirm('Hapus template "' + template.name + '"?')) return
+    try {
+      await requestWord(API_URL, '/templates/' + template.id, { method: 'delete' })
+      setWordTemplates((current) => current.filter((item) => item.id !== template.id))
+      setNotice('Template Word berhasil dihapus.')
+    } catch {
+      setNotice('Template Word gagal dihapus.')
+    }
+  }
+
+  const downloadWordTemplate = async (template) => {
+    try {
+      const response = await requestWord(API_URL, '/templates/' + template.id + '/download', { responseType: 'blob' })
+      saveDownload(response, template.name + '.docx')
+    } catch {
+      setNotice('Template Word gagal diunduh.')
+    }
+  }
+
   const uploadTemplate = async (event) => {
     event.preventDefault()
+    setTemplateUploadError('')
     const formData = new FormData(event.currentTarget)
     const uploadedCategoryId = String(formData.get('category_id') || '')
+    const filename = formData.get('file')?.name?.toLowerCase() || ''
+    if (!filename.endsWith('.xlsx') && !filename.endsWith('.docx')) {
+      setTemplateUploadError('Pilih file template Excel (.xlsx) atau Word (.docx).')
+      return
+    }
     setSaving(true)
     try {
+      if (filename.endsWith('.docx')) {
+        const category = categories.find((item) => String(item.id) === uploadedCategoryId)
+        if (!category) {
+          setTemplateUploadError('Pilih divisi template.')
+          return
+        }
+        formData.set('category', category.name)
+        const { data } = await requestWord(API_URL, '/templates', { method: 'post', data: formData })
+        updateWordCatalog(data)
+        if (returnToTemplatePicker) setSelectedCategoryId(uploadedCategoryId)
+        else setSelectedTemplateDivisionId('all')
+        setWordMaster(data)
+        setDialog('map-word-template')
+        return
+      }
       const { data } = await axios.post(`${API_URL}/templates`, formData)
       setTemplates((current) => [
         data,
@@ -1188,7 +1267,7 @@ function App() {
       const fallback = error.response
         ? `Template gagal diunggah (HTTP ${error.response.status}).`
         : 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.'
-      setNotice(typeof detail === 'string' ? detail : fallback)
+      setTemplateUploadError(typeof detail === 'string' ? detail : fallback)
     } finally {
       setSaving(false)
     }
@@ -1593,7 +1672,8 @@ function App() {
                     type="button"
                     onClick={() => {
                       setReturnToTemplatePicker(false)
-                      setDialog('choose-template-format')
+                      setTemplateUploadError('')
+                      setDialog('upload-template')
                     }}
                     className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
                   >
@@ -1791,7 +1871,7 @@ function App() {
                         : 'border border-slate-200 bg-white text-slate-600 hover:border-brand-300'
                     }`}
                   >
-                    Semua divisi <span className="ml-1 opacity-75">({templates.length})</span>
+                    Semua divisi <span className="ml-1 opacity-75">({catalogTemplates.length})</span>
                   </button>
                   {templateDivisions.map((division) => (
                     <button
@@ -1811,7 +1891,7 @@ function App() {
                   ))}
                 </div>
 
-                {!templates.length && (
+                {!catalogTemplates.length && (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
                     <FileText className="mx-auto text-slate-400" size={28} />
                     <p className="mt-3 font-semibold text-slate-800">Belum ada template</p>
@@ -1820,7 +1900,7 @@ function App() {
                     </p>
                   </div>
                 )}
-                {templates.length > 0 && !visibleTemplateDivisions.length && (
+                {catalogTemplates.length > 0 && !visibleTemplateDivisions.length && (
                   <p className="rounded-xl bg-slate-50 p-5 text-center text-sm text-slate-500">
                     Belum ada template di divisi ini.
                   </p>
@@ -1847,10 +1927,10 @@ function App() {
                           >
                             <div className="mb-3 flex items-center justify-between">
                               <span className="rounded-full bg-brand-100 px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-700">
-                                {template.status}
+                                {template.isWord ? 'DOCX' : template.status}
                               </span>
                               <span className="text-xs font-medium text-slate-500">
-                                v{template.version}
+                                {template.isWord ? 'Word' : 'v' + template.version}
                               </span>
                             </div>
                             <h4 className="text-base font-semibold text-slate-900">{template.name}</h4>
@@ -1860,10 +1940,12 @@ function App() {
                             <div className="mt-4 space-y-3 text-xs text-slate-500">
                               <div className="flex items-center justify-between">
                                 <span>{division.name}</span>
-                                {template.file_name?.toLowerCase().endsWith('.xlsx') ? (
+                                {template.isWord || template.file_name?.toLowerCase().endsWith('.xlsx') ? (
                                   <button
                                     type="button"
-                                    onClick={() => openNewDocument(template, 'document', false)}
+                                    onClick={() => template.isWord
+                                      ? openWordTemplate(template, 'fill-word-template')
+                                      : openNewDocument(template, 'document', false)}
                                     className="font-medium text-brand-700"
                                   >
                                     Gunakan
@@ -1874,26 +1956,37 @@ function App() {
                                   </span>
                                 )}
                               </div>
-                              <p className="flex items-center gap-1.5">
-                                <CalendarDays size={14} />
-                                {formatDate(template.created_at)}
-                              </p>
+                              {!template.isWord && (
+                                <p className="flex items-center gap-1.5">
+                                  <CalendarDays size={14} />
+                                  {formatDate(template.created_at)}
+                                </p>
+                              )}
                             </div>
                             <div className="mt-4 space-y-2 border-t border-slate-200 pt-4">
-                              {template.file_name?.toLowerCase().endsWith('.xlsx') && (
+                              {(template.isWord || template.file_name?.toLowerCase().endsWith('.xlsx')) && (
                                 <button
                                   type="button"
-                                  onClick={() => openTemplateFieldEditor(template)}
+                                  onClick={() => template.isWord
+                                    ? openWordTemplate(template, 'map-word-template')
+                                    : openTemplateFieldEditor(template)}
                                   className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
                                 >
                                   <Pencil size={14} />
                                   Edit form template
                                 </button>
                               )}
+                              {template.isWord && (
+                                <button type="button" onClick={() => downloadWordTemplate(template)}
+                                  className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50">
+                                  <Download size={14} />
+                                  Unduh template
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={deletingTemplateId === template.id}
-                                onClick={() => deleteTemplate(template)}
+                                onClick={() => template.isWord ? deleteWordTemplate(template) : deleteTemplate(template)}
                                 className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                               >
                                 <Trash2 size={14} />
@@ -1909,8 +2002,6 @@ function App() {
                   ))}
                 </div>
               </section>
-              <ITReporting apiUrl={API_URL} uploadRequested={dialog === 'upload-word-template'}
-                onExit={() => setDialog(null)} />
             </section>
           ) : activeSection === 'documents' ? (
             <section className="card">
@@ -2074,26 +2165,19 @@ function App() {
         </main>
       </div>
 
-      {dialog === 'choose-template-format' && (
-        <Modal title="Tambah template" onClose={() => setDialog(null)}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              { id: 'upload-template', label: 'Excel (.xlsx)', detail: 'Template administrasi' },
-              { id: 'upload-word-template', label: 'Word (.docx)', detail: 'Template laporan IT' },
-            ].map((format) => (
-              <button key={format.id} type="button" onClick={() => setDialog(format.id)}
-                className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:bg-brand-50">
-                <span className="block font-semibold text-slate-900">{format.label}</span>
-                <span className="mt-1 block text-sm text-slate-600">{format.detail}</span>
-              </button>
-            ))}
-          </div>
-        </Modal>
-      )}
-
-      {dialog === 'choose-word-template' && (
-        <ITReporting apiUrl={API_URL} picker onExit={() => setDialog(null)}
-          onBack={() => setDialog('choose-document-type')} />
+      {wordMaster && ['map-word-template', 'fill-word-template'].includes(dialog) && (
+        <ITReporting key={wordMaster.id + dialog} apiUrl={API_URL} initialMaster={wordMaster}
+          mode={dialog === 'map-word-template' ? 'mapping' : 'report'}
+          onClose={() => {
+            setDialog(returnToTemplatePicker ? 'choose-document-template' : null)
+            setReturnToTemplatePicker(false)
+          }}
+          onSaved={(master) => {
+            updateWordCatalog(master)
+            setDialog(returnToTemplatePicker ? 'choose-document-template' : null)
+            setReturnToTemplatePicker(false)
+            setNotice('Pemetaan formulir Word disimpan.')
+          }} />
       )}
 
       {dialog === 'choose-document-category' && (
@@ -2106,7 +2190,7 @@ function App() {
             <section className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 {categories.map((category) => {
-                  const templateCount = spreadsheetTemplates.filter(
+                  const templateCount = [...spreadsheetTemplates, ...catalogWordTemplates].filter(
                     (template) => String(template.category_id) === String(category.id),
                   ).length
 
@@ -2129,7 +2213,7 @@ function App() {
                           {category.description || 'Template dokumen untuk divisi ini.'}
                         </span>
                         <span className="mt-3 block text-xs font-medium text-brand-700">
-                          {templateCount} template Excel
+                          {templateCount} template
                         </span>
                       </span>
                       <ArrowUpRight className="mt-1 shrink-0 text-brand-700" size={16} />
@@ -2163,7 +2247,7 @@ function App() {
                 {
                   id: 'document',
                   label: 'Dokumen saja',
-                  description: 'Buat file Excel untuk diperiksa dan dikirim melalui email.',
+                  description: 'Buat dokumen dari template yang tersedia.',
                   icon: FileText,
                 },
                 {
@@ -2195,18 +2279,6 @@ function App() {
                   </button>
                 )
               })}
-              {selectedCategory?.name.trim().toUpperCase() === 'IT' && (
-                <button type="button" onClick={() => setDialog('choose-word-template')}
-                  className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:bg-brand-50">
-                  <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
-                    <FileText size={18} />
-                  </span>
-                  <span className="block font-semibold text-slate-900">Laporan Word</span>
-                  <span className="mt-1 block text-xs leading-5 text-slate-500">
-                    Pilih template Troubleshooting, Instalasi, atau Survei.
-                  </span>
-                </button>
-              )}
             </div>
           </div>
         </Modal>
@@ -2236,13 +2308,13 @@ function App() {
                 Ganti divisi
               </button>
             </div>
-            {categoryTemplates.length ? (
+            {pickerTemplates.length ? (
               <div className="grid gap-3">
-                {categoryTemplates.map((template) => (
+                {pickerTemplates.map((template) => (
                   <button
                     key={template.id}
                     type="button"
-                    onClick={() => openNewDocument(template)}
+                    onClick={() => template.isWord ? openWordTemplate(template, 'fill-word-template') : openNewDocument(template)}
                     className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand-300 hover:bg-brand-50"
                   >
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
@@ -2251,10 +2323,10 @@ function App() {
                     <span className="min-w-0 flex-1">
                       <span className="block font-semibold text-slate-900">{template.name}</span>
                       <span className="mt-1 block text-sm text-slate-500">
-                        {template.description || 'Template Excel siap digunakan.'}
+                        {template.description || (template.isWord ? 'Template Word siap digunakan.' : 'Template Excel siap digunakan.')}
                       </span>
                       <span className="mt-2 block text-xs text-slate-400">
-                        Versi {template.version}
+                        {template.isWord ? 'DOCX' : 'Versi ' + template.version}
                       </span>
                     </span>
                     <ArrowUpRight className="shrink-0 text-brand-700" size={16} />
@@ -2265,7 +2337,7 @@ function App() {
               <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
                 <FileText className="mx-auto text-slate-400" size={24} />
                 <p className="mt-3 font-semibold text-slate-900">
-                  Belum ada template Excel untuk divisi ini
+                  Belum ada template untuk divisi ini
                 </p>
                 <p className="mt-1 text-sm text-slate-500">
                   Unggah template baru dan pilih divisi {selectedCategory?.name || 'ini'}.
@@ -2274,6 +2346,7 @@ function App() {
                   type="button"
                   onClick={() => {
                     setReturnToTemplatePicker(true)
+                    setTemplateUploadError('')
                     setDialog('upload-template')
                   }}
                   className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
@@ -3301,9 +3374,12 @@ function App() {
           }}
         >
           <form onSubmit={uploadTemplate} className="space-y-5">
+            {templateUploadError && (
+              <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{templateUploadError}</p>
+            )}
             <p className="rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-900">
-              Isi detail template, pilih divisi, lalu unggah file .xlsx. Setelah diunggah, Anda bisa menambahkan
-              pilihan dropdown sendiri di pengaturan form. Nomor pengajuan boleh dikosongkan.
+              Isi detail template, pilih divisi, lalu unggah file Excel (.xlsx) atau Word (.docx). Setelah diunggah, Anda bisa menambahkan
+              pilihan dropdown sendiri di pengaturan form.
             </p>
             <section className="space-y-4 rounded-xl border border-slate-200 p-4">
               <h3 className="text-sm font-semibold text-slate-900">Informasi template</h3>
@@ -3325,19 +3401,29 @@ function App() {
               </label>
               <FormField name="description" label="Deskripsi (opsional)" />
             </section>
-            <section className="space-y-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+            <section className="space-y-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault()
+                if (event.dataTransfer.files.length !== 1) {
+                  setTemplateUploadError('Tarik satu file template saja.')
+                  return
+                }
+                event.currentTarget.querySelector('input[type=file]').files = event.dataTransfer.files
+                setTemplateUploadError('')
+              }}>
               <label className="block text-sm font-semibold text-slate-800">
-                File template Excel
+                File template
                 <input
                   name="file"
                   type="file"
-                  accept=".xlsx"
+                  accept=".xlsx,.docx"
                   required
                   className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                 />
               </label>
               <p className="text-xs text-slate-500">
-                Gunakan file .xlsx. Opsi pilihan dapat diatur setelah template berhasil diunggah.
+                Pilih atau tarik satu file .xlsx atau .docx ke kolom di atas.
               </p>
             </section>
             <ModalActions

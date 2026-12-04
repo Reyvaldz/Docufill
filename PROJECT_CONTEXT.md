@@ -191,7 +191,8 @@ Untuk uji manual dengan stack aktif, unggah samples/sample-reimbursement.xlsx, t
 
 ## 14. IT Reporting
 
-- Untuk mengelola master Word, buka **Templates > Tambah template > Word (.docx)**. Tinjau label, tipe input, pilihan, dan field wajib pada pemetaan. Untuk membuat laporan, buka **Documents > Buat dokumen > IT > Laporan Word** lalu pilih template.
+- Buka **Templates > Tambah template** dan pilih divisi. Pilih atau tarik satu file XLSX atau DOCX ke kolom file yang sama. Ekstensi menentukan proses analisis dan format hasil. Word dan Excel muncul pada pustaka per divisi yang sama.
+- Buka **Documents > Buat dokumen**, pilih divisi dan **Dokumen saja**, lalu pilih salah satu template yang tersedia. Folder dokumen tetap khusus Excel. Master Word lama dengan kategori Troubleshooting, Instalasi, atau Survei muncul di divisi IT.
 - Modul UI berada di frontend/src/components/ITReporting.jsx. backend/app/it_reporting.py memiliki route /api/it-reporting dan tabel it_word_masters. Startup membuat tabel baru melalui mekanisme create_all yang sudah tersedia. Master Word dan pemetaan disimpan di SQLite. Hasil render langsung dikirim ke browser.
 - backend/app/it_word.py menganalisis placeholder sederhana seperti {{ report_title }} dan blok paragraf {%p for item in findings %} hingga {%p endfor %}. Field dalam blok dapat memakai {{ item.name }} atau {{ loop.index }}. Tag variabel didukung di isi dokumen, header, dan footer. Susun tag perulangan pada paragraf terpisah.
 - Setiap slot gambar menerima satu file. Tambahkan slot pada template atau blok berulang seperti attachments untuk beberapa foto. Jenis yang didukung JPG, PNG, dan WebP. Batas 3 MiB per gambar dan 9 MiB total permintaan foto agar ada ruang untuk payload dan multipart di bawah batas Nginx 11 MiB.

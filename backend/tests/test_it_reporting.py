@@ -34,7 +34,7 @@ def test_word_upload_mapping_photo_render_and_owner_isolation():
         with Session(engine) as db:
             fixture = word_fixture()
             file = UploadFile(filename='test.docx', file=BytesIO(fixture))
-            master = upload_master('owner', db, file, 'Contoh', 'Troubleshooting')
+            master = upload_master('owner', db, file, 'Contoh', 'Troubleshooting', 'Deskripsi dummy')
             template_id = master['id']
             assert list_masters('other', db) == []
             with pytest.raises(HTTPException) as forbidden:
@@ -43,6 +43,7 @@ def test_word_upload_mapping_photo_render_and_owner_isolation():
 
             master['fields'][0]['required'] = True
             map_master(template_id, MasterMapping.model_validate(master), 'owner', db)
+            assert list_masters('owner', db)[0]['description'] == 'Deskripsi dummy'
             with pytest.raises(HTTPException, match='Judul laporan') as missing:
                 generate_word(template_id, 'owner', db, '{}')
             assert missing.value.status_code == 422

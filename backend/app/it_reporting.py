@@ -95,14 +95,18 @@ def download(content, filename):
 
 @router.get('/templates')
 def list_masters(owner: Owner, db: Db):
-    columns = select(WordMaster.id, WordMaster.name, WordMaster.category).where(WordMaster.owner == owner)
+    columns = select(
+        WordMaster.id, WordMaster.name, WordMaster.category,
+        WordMaster.definition['description'].as_string().label('description'),
+    ).where(WordMaster.owner == owner)
     return [dict(row) for row in db.execute(columns.order_by(WordMaster.name)).mappings()]
 
 
 @router.post('/templates', status_code=201)
 def upload_master(owner: Owner, db: Db, file: Annotated[UploadFile, File()],
                   name: Annotated[str, Form(min_length=1, max_length=120)],
-                  category: Annotated[str, Form(min_length=1, max_length=80)]):
+                  category: Annotated[str, Form(min_length=1, max_length=80)],
+                  description: Annotated[str, Form(max_length=2000)] = ''):
     if not (file.filename or '').lower().endswith('.docx'):
         raise HTTPException(415, 'Pilih template Microsoft Word (.docx).')
     content = file.file.read(MAX_UPLOAD_BYTES + 1)
@@ -119,6 +123,7 @@ def upload_master(owner: Owner, db: Db, file: Annotated[UploadFile, File()],
         raise HTTPException(422, str(error)) from error
     if not name.strip() or not category.strip():
         raise HTTPException(422, 'Isi nama dan kategori template.')
+    definition['description'] = description.strip()
     master = WordMaster(id=uuid4().hex, owner=owner, name=name.strip(), category=category.strip(),
                         definition=definition, content=content)
     db.add(master)
@@ -136,6 +141,7 @@ def map_master(template_id: str, mapping: MasterMapping, owner: Owner, db: Db):
     master = owned_master(template_id, owner, db)
     definition = mapping.model_dump(exclude={'name', 'category'})
     existing = master.definition
+    definition['description'] = existing.get('description', '')
     if [field['key'] for field in definition['fields']] != [field['key'] for field in existing['fields']] or [
         (group['key'], [field['key'] for field in group['fields']]) for group in definition['groups']
     ] != [(group['key'], [field['key'] for field in group['fields']]) for group in existing['groups']]:
