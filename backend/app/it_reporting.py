@@ -46,6 +46,7 @@ class FieldMapping(BaseModel):
     section: str = Field(min_length=1, max_length=100)
     kind: str
     required: bool
+    hidden: bool = False
     options: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(max_length=50)
 
 
@@ -53,6 +54,7 @@ class GroupMapping(BaseModel):
     key: str
     label: str = Field(min_length=1, max_length=120)
     fields: list[FieldMapping]
+    hidden: bool = False
 
 
 class MasterMapping(BaseModel):
@@ -146,14 +148,20 @@ def map_master(template_id: str, mapping: MasterMapping, owner: Owner, db: Db):
         (group['key'], [field['key'] for field in group['fields']]) for group in definition['groups']
     ] != [(group['key'], [field['key'] for field in group['fields']]) for group in existing['groups']]:
         raise HTTPException(422, 'Pemetaan harus sesuai dengan placeholder yang terdeteksi.')
-    all_fields = definition['fields'] + [field for group in definition['groups'] for field in group['fields']]
+    all_fields = definition['fields'] + [
+        field for group in definition['groups'] if not group['hidden'] for field in group['fields']
+    ]
     for field in all_fields:
+        if field['hidden']:
+            continue
         if field['kind'] not in KINDS or not field['label'].strip() or not field['section'].strip():
             raise HTTPException(422, 'Isi label, bagian, dan tipe input yang valid.')
         field['options'] = list(dict.fromkeys(option.strip() for option in field['options'] if option.strip()))
         if field['kind'] in {'select', 'radio', 'multiselect'} and not field['options']:
             raise HTTPException(422, 'Isi pilihan untuk dropdown, radio, dan multi-select.')
-    if not mapping.name.strip() or not mapping.category.strip() or any(not group['label'].strip() for group in definition['groups']):
+    if not mapping.name.strip() or not mapping.category.strip() or any(
+        not group['label'].strip() for group in definition['groups'] if not group['hidden']
+    ):
         raise HTTPException(422, 'Isi nama, kategori, dan label kelompok.')
     master.name, master.category, master.definition = mapping.name.strip(), mapping.category.strip(), definition
     db.commit()
@@ -172,11 +180,14 @@ def delete_master(template_id: str, owner: Owner, db: Db):
 
 
 def validated_fields(definitions, values, photos, used_photos):
-    if not isinstance(values, dict) or set(values) - {field['key'] for field in definitions}:
+    if not isinstance(values, dict) or set(values) - {field['key'] for field in definitions if not field.get('hidden')}:
         raise ValueError('Data formulir tidak sesuai dengan pemetaan.')
     cleaned = {}
     for field in definitions:
         key, kind, label = field['key'], field['kind'], field['label']
+        if field.get('hidden'):
+            cleaned[key] = ''
+            continue
         value = values.get(key)
         if value is None or value == '' or value == [] or (kind == 'checkbox' and value is False):
             if field['required']:
@@ -240,11 +251,14 @@ def generate_word(template_id: str, owner: Owner, db: Db,
         if not isinstance(body, dict) or not isinstance(body.get('groups', {}), dict):
             raise ValueError('Data laporan tidak valid.')
         group_values = body.get('groups', {})
-        if set(group_values) - {group['key'] for group in master.definition['groups']}:
+        if set(group_values) - {group['key'] for group in master.definition['groups'] if not group.get('hidden')}:
             raise ValueError('Kelompok data tidak sesuai dengan template.')
         used_photos = set()
         context = validated_fields(master.definition['fields'], body.get('fields', {}), files, used_photos)
         for group in master.definition['groups']:
+            if group.get('hidden'):
+                context[group['key']] = []
+                continue
             rows = group_values.get(group['key'], [])
             if not isinstance(rows, list) or len(rows) > 100:
                 raise ValueError('Terlalu banyak entri untuk satu kelompok.')
