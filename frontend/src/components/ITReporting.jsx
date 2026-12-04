@@ -17,29 +17,38 @@ function FieldMapping({ field, onChange }) {
   return (
     <fieldset className="grid min-w-0 gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
       <legend className="max-w-full break-all px-2 text-xs font-medium text-slate-500">{field.key}</legend>
-      <label className="text-sm text-slate-700">Label
-        <input required maxLength={120} className={fieldClass} value={field.label}
-          onChange={(event) => update({ label: event.target.value })} />
-      </label>
-      <label className="text-sm text-slate-700">Bagian formulir
-        <input required maxLength={100} className={fieldClass} value={field.section}
-          onChange={(event) => update({ section: event.target.value })} />
-      </label>
-      <label className="text-sm text-slate-700">Tipe input
-        <select className={fieldClass} value={field.kind} onChange={(event) => update({ kind: event.target.value })}>
-          {Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-      </label>
-      <label className="flex items-center gap-2 self-end py-2 text-sm text-slate-700">
-        <input type="checkbox" checked={field.required} onChange={(event) => update({ required: event.target.checked })} />
-        Wajib diisi
-      </label>
-      {['select', 'radio', 'multiselect'].includes(field.kind) && (
-        <label className="text-sm text-slate-700 sm:col-span-2">Pilihan, satu per baris
-          <textarea required rows={3} className={fieldClass} value={field.options.join('\n')}
-            onChange={(event) => update({ options: event.target.value.split('\n') })} />
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+        {field.hidden && <span className="text-sm text-slate-500">Dihapus dari formulir</span>}
+        <button type="button" className={secondaryClass + ' ml-auto'}
+          onClick={() => update({ hidden: !field.hidden })}>
+          {field.hidden ? 'Pulihkan field' : 'Hapus field'}
+        </button>
+      </div>
+      {!field.hidden && <>
+        <label className="text-sm text-slate-700">Label
+          <input required maxLength={120} className={fieldClass} value={field.label}
+            onChange={(event) => update({ label: event.target.value })} />
         </label>
-      )}
+        <label className="text-sm text-slate-700">Bagian formulir
+          <input required maxLength={100} className={fieldClass} value={field.section}
+            onChange={(event) => update({ section: event.target.value })} />
+        </label>
+        <label className="text-sm text-slate-700">Tipe input
+          <select className={fieldClass} value={field.kind} onChange={(event) => update({ kind: event.target.value })}>
+            {Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 self-end py-2 text-sm text-slate-700">
+          <input type="checkbox" checked={field.required} onChange={(event) => update({ required: event.target.checked })} />
+          Wajib diisi
+        </label>
+        {['select', 'radio', 'multiselect'].includes(field.kind) && (
+          <label className="text-sm text-slate-700 sm:col-span-2">Pilihan, satu per baris
+            <textarea required rows={3} className={fieldClass} value={field.options.join('\n')}
+              onChange={(event) => update({ options: event.target.value.split('\n') })} />
+          </label>
+        )}
+      </>}
     </fieldset>
   )
 }
@@ -214,6 +223,20 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
     return { ...field, options: field.options.map((option) => option.trim()).filter(Boolean) }
   }
 
+  function downloadTemplate() {
+    perform(async () => {
+      const result = await request('/templates/' + master.id + '/download', { responseType: 'blob' })
+      saveDownload(result, (master.name.trim() || initialMaster.name).replace(/[\\/:*?"<>|]/g, '-') + '.docx')
+    })
+  }
+
+  function updateGroup(key, changes) {
+    setMaster((current) => ({
+      ...current,
+      groups: current.groups.map((group) => group.key === key ? { ...group, ...changes } : group),
+    }))
+  }
+
   function generate(event) {
     event.preventDefault()
     perform(async () => {
@@ -262,6 +285,9 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
         <Modal title="Review pemetaan Word" onClose={close} wide>
           <form className="space-y-4" onSubmit={saveMapping}>
             {status}
+            <button type="button" className={secondaryClass} disabled={busy} onClick={downloadTemplate}>
+              <Download size={16} /> Unduh template Word
+            </button>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-sm font-medium text-slate-700">Nama template
                 <input className={fieldClass} value={master.name} required maxLength={120}
@@ -276,22 +302,28 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
               <FieldMapping key={field.key} field={field} onChange={(next) =>
                 setMaster({ ...master, fields: master.fields.map((current, position) => position === index ? next : current) })} />
             ))}
-            {master.groups.map((group, groupIndex) => (
+            {master.groups.map((group) => (
               <section key={group.key} className="space-y-3 rounded-xl border border-brand-200 bg-brand-50/50 p-4">
-                <label className="block text-sm font-semibold text-slate-700">Nama bagian berulang
-                  <input className={fieldClass} value={group.label} required maxLength={120}
-                    onChange={(event) => setMaster({ ...master, groups: master.groups.map((item, index) =>
-                      index === groupIndex ? { ...item, label: event.target.value } : item) })} />
-                </label>
-                {group.fields.map((field, fieldIndex) => (
-                  <FieldMapping key={field.key} field={field} onChange={(next) =>
-                    setMaster({ ...master, groups: master.groups.map((item, index) => index === groupIndex
-                      ? { ...item, fields: item.fields.map((current, position) => position === fieldIndex ? next : current) }
-                      : item) })} />
-                ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {group.hidden && <span className="text-sm text-slate-500">{group.label || group.key} dihapus dari formulir</span>}
+                  <button type="button" className={secondaryClass + ' ml-auto'}
+                    onClick={() => updateGroup(group.key, { hidden: !group.hidden })}>
+                    {group.hidden ? 'Pulihkan bagian' : 'Hapus bagian berulang'}
+                  </button>
+                </div>
+                {!group.hidden && <>
+                  <label className="block text-sm font-semibold text-slate-700">Nama bagian berulang
+                    <input className={fieldClass} value={group.label} required maxLength={120}
+                      onChange={(event) => updateGroup(group.key, { label: event.target.value })} />
+                  </label>
+                  {group.fields.map((field) => (
+                    <FieldMapping key={field.key} field={field} onChange={(next) =>
+                      updateGroup(group.key, { fields: group.fields.map((current) => current.key === field.key ? next : current) })} />
+                  ))}
+                </>}
               </section>
             ))}
-            <button className={primaryClass} disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan pemetaan'}</button>
+            <button className={primaryClass} disabled={busy}>Simpan pemetaan</button>
           </form>
         </Modal>
       )}
@@ -299,11 +331,11 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
         <Modal title={'Isi laporan · ' + master.name} onClose={close} wide>
           <form className="space-y-4" onSubmit={generate}>
             {status}
-            <FieldSections fields={master.fields} renderField={(field) => (
+            <FieldSections fields={master.fields.filter((field) => !field.hidden)} renderField={(field) => (
               <SkippableReportField key={field.key} field={field} value={values[field.key]}
                 onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))} />
             )} />
-            {master.groups.map((group) => (
+            {master.groups.filter((group) => !group.hidden).map((group) => (
               <section key={group.key} className="space-y-3 rounded-xl border border-brand-200 bg-brand-50/50 p-4">
                 <h3 className="font-semibold text-slate-900">{group.label}</h3>
                 {(groups[group.key] || []).map((row, index) => (
@@ -313,7 +345,7 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
                       <button type="button" className={secondaryClass}
                         onClick={() => updateRows(group.key, (rows) => rows.filter((item) => item.id !== row.id))}>Hapus entri</button>
                     </div>
-                    <FieldSections fields={group.fields} renderField={(field) => (
+                    <FieldSections fields={group.fields.filter((field) => !field.hidden)} renderField={(field) => (
                       <SkippableReportField key={field.key} field={field} value={row.values[field.key]}
                         onChange={(value) => updateRows(group.key, (rows) => rows.map((item) => item.id === row.id
                           ? { ...item, values: { ...item.values, [field.key]: value } } : item))} />

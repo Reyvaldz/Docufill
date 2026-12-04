@@ -10,7 +10,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base
-from app.it_reporting import MasterMapping, delete_master, generate_word, list_masters, map_master, owned_master, upload_master
+from app.it_reporting import (
+    MasterMapping, delete_master, download_master, generate_word, list_masters,
+    map_master, owned_master, upload_master,
+)
 
 
 
@@ -62,6 +65,26 @@ def test_word_upload_mapping_photo_render_and_owner_isolation():
             assert '2. Perangkat B' in text
             assert document.sections[0].footer.paragraphs[0].text == 'Laporan & temuan'
             assert len(document.inline_shapes) == 1
+
+            master['fields'][0]['hidden'] = True
+            master['groups'][0]['fields'][0]['hidden'] = True
+            saved = map_master(template_id, MasterMapping.model_validate(master), 'owner', db)
+            assert saved['fields'][0]['hidden']
+            response = generate_word(template_id, 'owner', db, '{"groups":{"findings":[{}]}}')
+            document = Document(BytesIO(response.body))
+            assert document.sections[0].footer.paragraphs[0].text == ''
+            assert document.paragraphs[1].text.strip() == '1.'
+
+            master['groups'][0]['hidden'] = True
+            map_master(template_id, MasterMapping.model_validate(master), 'owner', db)
+            response = generate_word(template_id, 'owner', db, '{}')
+            assert [paragraph.text for paragraph in Document(BytesIO(response.body)).paragraphs] == ['']
+            assert download_master(template_id, 'owner', db).body == fixture
+
+            master['fields'][0]['hidden'] = False
+            map_master(template_id, MasterMapping.model_validate(master), 'owner', db)
+            with pytest.raises(HTTPException, match='Judul laporan'):
+                generate_word(template_id, 'owner', db, '{}')
 
             rejected = UploadFile(filename='test.docx', file=BytesIO(word_fixture('{{ report_title | upper }}')))
             with pytest.raises(HTTPException) as unsupported:

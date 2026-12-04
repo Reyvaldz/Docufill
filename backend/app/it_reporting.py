@@ -42,8 +42,8 @@ class WordMaster(Base):
 
 class FieldMapping(BaseModel):
     key: str
-    label: str = Field(min_length=1, max_length=120)
-    section: str = Field(min_length=1, max_length=100)
+    label: str = Field(max_length=120)
+    section: str = Field(max_length=100)
     kind: str
     required: bool
     hidden: bool = False
@@ -52,7 +52,7 @@ class FieldMapping(BaseModel):
 
 class GroupMapping(BaseModel):
     key: str
-    label: str = Field(min_length=1, max_length=120)
+    label: str = Field(max_length=120)
     fields: list[FieldMapping]
     hidden: bool = False
 
