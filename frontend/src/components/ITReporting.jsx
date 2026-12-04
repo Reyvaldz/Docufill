@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import axios from 'axios'
-import { Download, FileText, Plus, Trash2, Upload } from 'lucide-react'
+import { Download, FileText, Plus, Trash2 } from 'lucide-react'
 import { Modal } from './Modal.jsx'
 
 const fieldClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
@@ -158,7 +158,7 @@ function FieldSections({ fields, renderField }) {
   ))
 }
 
-export default function ITReporting({ apiUrl }) {
+export default function ITReporting({ apiUrl, picker = false, uploadRequested = false, onExit, onBack }) {
   const [templates, setTemplates] = useState([])
   const [dialog, setDialog] = useState('')
   const [master, setMaster] = useState(null)
@@ -227,6 +227,7 @@ export default function ITReporting({ apiUrl }) {
       const response = await request('/templates', { method: 'post', data })
       setMaster(response.data)
       setDialog('mapping')
+      onExit()
       await refresh()
       setNotice('Template diunggah. Tinjau hasil analisis sebelum menggunakannya.')
     })
@@ -285,6 +286,7 @@ export default function ITReporting({ apiUrl }) {
     if (busy) return
     setDialog('')
     setError('')
+    if (picker || uploadRequested) onExit()
   }
 
   const status = (
@@ -294,32 +296,21 @@ export default function ITReporting({ apiUrl }) {
     </>
   )
 
-  return (
-    <section className="card space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-xl font-semibold text-slate-900">Master template Word</h3>
-          <p className="mt-1 text-sm text-slate-600">Unggah DOCX, tinjau hasil analisis, lalu isi formulir laporan.</p>
-        </div>
-        <button type="button" className={primaryClass} disabled={busy}
-          onClick={() => { setError(''); setNotice(''); setDialog('upload') }}>
-          <Upload size={16} /> Unggah template
-        </button>
+  const templateList = loading ? <p role="status" className="text-sm text-slate-600">Memuat template…</p>
+    : templates.length === 0 ? (
+      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
+        <FileText className="mx-auto mb-2" size={22} /> Belum ada template Word di ruang kerja browser ini.
       </div>
-      {!dialog && status}
-      {loading ? <p role="status" className="text-sm text-slate-600">Memuat template…</p>
-        : templates.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
-            <FileText className="mx-auto mb-2" size={22} /> Belum ada template Word di ruang kerja browser ini.
-          </div>
-        ) : (
-          <div className="grid gap-4 lg:grid-cols-2">
-            {templates.map((item) => (
-              <article key={item.id} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-medium text-brand-700">{item.category}</p>
-                <h4 className="mb-3 mt-1 break-words font-semibold text-slate-900">{item.name}</h4>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" className={primaryClass} disabled={busy} onClick={() => openTemplate(item.id, 'report')}>Gunakan</button>
+    ) : (
+      <div className="grid gap-4 lg:grid-cols-2">
+        {templates.map((item) => (
+          <article key={item.id} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <p className="text-xs font-medium text-brand-700">{item.category}</p>
+            <h4 className="mb-3 mt-1 break-words font-semibold text-slate-900">{item.name}</h4>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={primaryClass} disabled={busy} onClick={() => openTemplate(item.id, 'report')}>Gunakan</button>
+              {!picker && (
+                <>
                   <button type="button" className={secondaryClass} disabled={busy} onClick={() => openTemplate(item.id, 'mapping')}>Review pemetaan</button>
                   <button type="button" className={secondaryClass} disabled={busy}
                     onClick={() => perform(async () => saveDownload(await request('/templates/' + item.id + '/download', { responseType: 'blob' }), 'template-it.docx'))}>
@@ -334,12 +325,36 @@ export default function ITReporting({ apiUrl }) {
                   }}>
                     <Trash2 size={15} /> Hapus
                   </button>
-                </div>
-              </article>
-            ))}
+                </>
+              )}
+            </div>
+          </article>
+        ))}
+      </div>
+    )
+
+  return (
+    <>
+      {!picker && (
+        <section className="card space-y-5">
+          <div>
+            <h3 className="text-xl font-semibold text-slate-900">Template Word · IT</h3>
+            <p className="mt-1 text-sm text-slate-600">Pemetaan formulir untuk laporan Troubleshooting, Instalasi, dan Survei.</p>
           </div>
-        )}
-      {dialog === 'upload' && (
+          {!dialog && !uploadRequested && status}
+          {templateList}
+        </section>
+      )}
+      {picker && !dialog && (
+        <Modal title="Pilih template Word · IT" onClose={close} wide>
+          <div className="space-y-4">
+            <button type="button" className={secondaryClass} disabled={busy} onClick={onBack}>Kembali pilih jenis dokumen</button>
+            {status}
+            {templateList}
+          </div>
+        </Modal>
+      )}
+      {uploadRequested && !dialog && (
         <Modal title="Unggah template Word" onClose={close}>
           <form className="space-y-4" onSubmit={upload}>
             {status}
@@ -431,6 +446,6 @@ export default function ITReporting({ apiUrl }) {
           </form>
         </Modal>
       )}
-    </section>
+    </>
   )
 }

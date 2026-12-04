@@ -61,7 +61,6 @@ const navigation = [
   { label: 'Templates', icon: FileText, target: 'templates' },
   { label: 'Documents', icon: FolderKanban, target: 'documents' },
   { label: 'All Documents', icon: Files, target: 'all-documents' },
-  { label: 'IT Reporting', icon: FilePlus, target: 'it-reporting' },
 ]
 
 const pageTitles = {
@@ -70,7 +69,6 @@ const pageTitles = {
   documents: 'Documents',
   'all-documents': 'All Documents',
   'email-templates': 'Templates',
-  'it-reporting': 'IT Reporting',
 }
 
 const WALLPAPER_STORAGE_KEY = 'docufill.wallpaper'
@@ -1595,7 +1593,7 @@ function App() {
                     type="button"
                     onClick={() => {
                       setReturnToTemplatePicker(false)
-                      setDialog('upload-template')
+                      setDialog('choose-template-format')
                     }}
                     className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
                   >
@@ -1658,8 +1656,6 @@ function App() {
             <div className="rounded-2xl bg-white p-6 text-sm text-slate-500 shadow-card">
               Loading…
             </div>
-          ) : activeSection === 'it-reporting' ? (
-            <ITReporting apiUrl={API_URL} />
           ) : activeSection === 'dashboard' ? (
             <section className="space-y-8">
               <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -1913,6 +1909,8 @@ function App() {
                   ))}
                 </div>
               </section>
+              <ITReporting apiUrl={API_URL} uploadRequested={dialog === 'upload-word-template'}
+                onExit={() => setDialog(null)} />
             </section>
           ) : activeSection === 'documents' ? (
             <section className="card">
@@ -2076,6 +2074,28 @@ function App() {
         </main>
       </div>
 
+      {dialog === 'choose-template-format' && (
+        <Modal title="Tambah template" onClose={() => setDialog(null)}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              { id: 'upload-template', label: 'Excel (.xlsx)', detail: 'Template administrasi' },
+              { id: 'upload-word-template', label: 'Word (.docx)', detail: 'Template laporan IT' },
+            ].map((format) => (
+              <button key={format.id} type="button" onClick={() => setDialog(format.id)}
+                className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:bg-brand-50">
+                <span className="block font-semibold text-slate-900">{format.label}</span>
+                <span className="mt-1 block text-sm text-slate-600">{format.detail}</span>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+
+      {dialog === 'choose-word-template' && (
+        <ITReporting apiUrl={API_URL} picker onExit={() => setDialog(null)}
+          onBack={() => setDialog('choose-document-type')} />
+      )}
+
       {dialog === 'choose-document-category' && (
         <Modal title="Pilih divisi" onClose={() => setDialog(null)}>
           <div className="space-y-6">
@@ -2175,6 +2195,18 @@ function App() {
                   </button>
                 )
               })}
+              {selectedCategory?.name.trim().toUpperCase() === 'IT' && (
+                <button type="button" onClick={() => setDialog('choose-word-template')}
+                  className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:bg-brand-50">
+                  <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
+                    <FileText size={18} />
+                  </span>
+                  <span className="block font-semibold text-slate-900">Laporan Word</span>
+                  <span className="mt-1 block text-xs leading-5 text-slate-500">
+                    Pilih template Troubleshooting, Instalasi, atau Survei.
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </Modal>
