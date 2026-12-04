@@ -31,6 +31,7 @@ from .config import (
     TEMPLATE_DIR,
 )
 from .database import Base, SessionLocal, engine
+from .it_reporting import router as it_reporting_router
 from .models import Category, DocumentRecord, EmailRecipient, EmailTemplate, Template
 from .seed import seed_database
 from .spreadsheets import (
@@ -64,6 +65,7 @@ dictConfig(
 )
 
 app = FastAPI(title='DocuFill API', version='1.0.0')
+app.include_router(it_reporting_router)
 logger = logging.getLogger(__name__)
 MAX_FOLDER_PHOTOS = 10
 MAX_FOLDER_PHOTO_BYTES = 8 * 1024 * 1024
