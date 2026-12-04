@@ -1183,12 +1183,15 @@ function App() {
 
   const deleteWordTemplate = async (template) => {
     if (!window.confirm('Hapus template "' + template.name + '"?')) return
+    setDeletingTemplateId(template.id)
     try {
       await requestWord(API_URL, '/templates/' + template.id, { method: 'delete' })
       setWordTemplates((current) => current.filter((item) => item.id !== template.id))
       setNotice('Template Word berhasil dihapus.')
     } catch {
       setNotice('Template Word gagal dihapus.')
+    } finally {
+      setDeletingTemplateId(null)
     }
   }
 
@@ -1985,9 +1988,9 @@ function App() {
                               )}
                               <button
                                 type="button"
-                                disabled={deletingTemplateId === template.id}
+                                disabled={deletingTemplateId !== null}
                                 onClick={() => template.isWord ? deleteWordTemplate(template) : deleteTemplate(template)}
-                                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                className="inline-flex items-center gap-2 rounded-lg border border-transparent bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:border-current hover:bg-red-50 disabled:opacity-50"
                               >
                                 <Trash2 size={14} />
                                 {deletingTemplateId === template.id
