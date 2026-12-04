@@ -188,3 +188,19 @@ Untuk uji manual dengan stack aktif, unggah samples/sample-reimbursement.xlsx, t
 - Gunakan template dummy di folder samples/ untuk pengujian. Jangan memakai dokumen asli perusahaan.
 - Pesan commit memakai format "tipe: ringkasan" (feat, fix, build, chore, docs, refactor, test). Satu commit untuk satu perubahan. Jangan commit file .env, rahasia, atau data hasil generate.
 - Di akhir setiap tugas, laporkan: file yang diubah, alasan, cara menguji manual, perintah tes, dan hal yang belum teruji. Kalau ada perubahan penting pada arsitektur atau konfigurasi, perbarui PROJECT_CONTEXT.md.
+
+## 14. IT Reporting
+
+- Buka **IT Reporting** → **Unggah template**. Isi nama dan kategori, pilih DOCX, lalu tinjau label, bagian, tipe input, pilihan, dan field wajib. Pilih **Gunakan** untuk mengisi formulir dan mengunduh Word.
+- Modul UI berada di frontend/src/components/ITReporting.jsx. backend/app/it_reporting.py memiliki route /api/it-reporting dan tabel it_word_masters. Startup membuat tabel baru melalui mekanisme create_all yang sudah tersedia. Master Word dan pemetaan disimpan di SQLite. Hasil render langsung dikirim ke browser.
+- backend/app/it_word.py menganalisis placeholder sederhana seperti {{ report_title }} dan blok paragraf {%p for item in findings %} hingga {%p endfor %}. Field dalam blok dapat memakai {{ item.name }} atau {{ loop.index }}. Tag variabel didukung di isi dokumen, header, dan footer. Susun tag perulangan pada paragraf terpisah.
+- Setiap slot gambar menerima satu file. Tambahkan slot pada template atau blok berulang seperti attachments untuk beberapa foto. Jenis yang didukung JPG, PNG, dan WebP. Batas 3 MiB per gambar dan 9 MiB total permintaan foto agar ada ruang untuk payload dan multipart di bawah batas Nginx 11 MiB.
+- Template dengan macro, tautan eksternal, ekspresi Jinja bebas, dan loop bersarang ditolak. Daftar isi pada contoh Troubleshooting berupa teks statis. Footer memuat field nomor halaman Word.
+- Ruang kerja memakai kunci acak yang disimpan di browser. Setiap operasi memfilter master berdasarkan kunci yang di-hash di server. Ini isolasi per profil browser. Penghapusan data situs menghilangkan akses pada profil tersebut. SSO, akses lintas perangkat, peran tim, dan pemulihan akun belum tersedia.
+- Tahap awal mencakup pemetaan dan generate Word. PDF dari DOCX, riwayat/draft, dashboard IT, versi master formal, serta preview visual laporan masih terbuka. Template contoh pengguna tidak dimasukkan ke repo.
+
+### Pengujian modul Word
+
+- Jalankan python -m pytest -q -p no:cacheprovider dari backend/ dengan dependensi yang tersedia. Tes Word membuat fixture dummy di memori dan memakai SQLite sementara.
+- Jalankan npm run build dan npm run lint dari frontend/.
+- Uji manual dengan template dummy. Unggah DOCX, simpan pemetaan, tambahkan dua entri pada blok berulang, pilih foto, lalu unduh hasil Word. Buka profil browser berbeda untuk memeriksa isolasi ruang kerja.

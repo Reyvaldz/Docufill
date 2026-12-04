@@ -1,4 +1,4 @@
-﻿"""Analyze and render the supported Word template syntax for IT reports."""
+"""Analyze and render the supported Word template syntax for IT reports."""
 
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -8,6 +8,7 @@ from zipfile import ZipFile
 from docx.shared import Mm
 from docxtpl import DocxTemplate, InlineImage
 from jinja2 import StrictUndefined
+from jinja2.runtime import LoopContext
 from jinja2.sandbox import SandboxedEnvironment
 from lxml import etree
 from PIL import Image, ImageOps
@@ -29,15 +30,48 @@ NAME_TYPES = {
 
 MAX_PACKAGE_BYTES = 48 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
+RESERVED_KEYS = {
+    'constructor', 'prototype', 'loop', 'hasOwnProperty', 'isPrototypeOf',
+    'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf',
+}
+ALLOWED_WORD_FIELDS = {'PAGE', 'NUMPAGES', 'SECTIONPAGES', 'TOC', 'PAGEREF', 'REF'}
+
+
+class WordEnvironment(SandboxedEnvironment):
+    def getattr(self, obj, attribute):
+        if isinstance(obj, dict) and attribute in obj:
+            return obj[attribute]
+        return super().getattr(obj, attribute)
+
+    def is_safe_attribute(self, obj, attr, value):
+        return isinstance(obj, LoopContext) and attr == 'index'
+
+    def is_safe_callable(self, obj):
+        return False
 
 
 def paragraph_text(node):
     return ''.join(node.xpath('./w:r/w:t/text()|./w:hyperlink/w:r/w:t/text()', namespaces=NS))
 
 
-def cell_label(paragraph):
+def cell_label(paragraph, key):
     cell = next(paragraph.iterancestors(f'{{{WORD_NS}}}tc'), None)
-    previous = cell.getprevious() if cell is not None else None
+    if cell is None:
+        return ''
+    if key.startswith(('photo_', 'caption_')):
+        row = cell.getparent()
+        column = row.findall('w:tc', NS).index(cell)
+        previous = row.getprevious()
+        while previous is not None and previous.tag == f'{{{WORD_NS}}}tr':
+            cells = previous.findall('w:tc', NS)
+            if column < len(cells):
+                title = ' '.join(cells[column].xpath('.//w:t/text()', namespaces=NS)).strip()
+                if title and not TOKEN.search(title):
+                    prefix = 'Foto ' if key.startswith('photo_') else 'Keterangan '
+                    return (prefix + title.lower())[:120]
+            previous = previous.getprevious()
+
+    previous = cell.getprevious()
     if previous is None or previous.tag != f'{{{WORD_NS}}}tc':
         return ''
     label = ' '.join(previous.xpath('.//w:t/text()', namespaces=NS)).strip()
@@ -84,6 +118,18 @@ def inspect_template(content):
                 marker in lowered for marker in ('vbaproject', 'activex/', 'embeddings/', 'customui/')
             ):
                 raise ValueError('Paket Word memuat bagian yang tidak didukung.')
+            if name.endswith('.xml') and name != '[Content_Types].xml':
+                root = etree.fromstring(package.read(name), parser)
+                instructions = root.xpath('//w:instrText/text()|//w:fldSimple/@w:instr', namespaces=NS)
+                if any(instruction.strip() and instruction.strip().split()[0].upper() not in ALLOWED_WORD_FIELDS
+                       for instruction in instructions):
+                    raise ValueError('Dokumen memuat field otomatis Word yang tidak didukung.')
+                for element in root.iter():
+                    raw_values = list(element.attrib.values()) + [element.tail or '']
+                    if not PART.fullmatch(name) or element.tag != f'{{{WORD_NS}}}t':
+                        raw_values.append(element.text or '')
+                    if any(marker in value for value in raw_values for marker in ('{{', '{%', '{#')):
+                        raise ValueError('Tag hanya didukung pada teks dokumen, header, atau footer.')
             if name.endswith('.rels'):
                 root = etree.fromstring(package.read(name), parser)
                 if any(entry.get('TargetMode', '').lower() == 'external' for entry in root):
@@ -103,7 +149,7 @@ def inspect_template(content):
                     raise ValueError('Setiap tag template harus lengkap dalam satu paragraf.')
                 if match := LOOP.fullmatch(text):
                     alias, group_key = match.groups()
-                    if active or group_key in groups or alias == 'loop':
+                    if active or group_key in groups or RESERVED_KEYS.intersection((alias, group_key)):
                         raise ValueError('Gunakan satu blok perulangan untuk setiap kelompok, tanpa loop bersarang.')
                     groups[group_key] = {'key': group_key, 'label': {
                         'findings': 'Perangkat dan temuan', 'follow_ups': 'Tindak lanjut',
@@ -130,7 +176,9 @@ def inspect_template(content):
                         target, key = groups[active[1]]['fields'], child
                     else:
                         target, key = fields, prefix
-                    label = cell_label(paragraph)
+                    if key in RESERVED_KEYS:
+                        raise ValueError('Nama placeholder dicadangkan.')
+                    label = cell_label(paragraph, key)
                     if key not in target:
                         target[key] = field_definition(key, section, label)
                     elif label and target[key]['label'] == field_definition(key, section, '')['label']:
@@ -150,8 +198,10 @@ def inline_image(template, content):
     with Image.open(BytesIO(content)) as original:
         if original.format not in {'JPEG', 'PNG', 'WEBP'} or original.width * original.height > MAX_IMAGE_PIXELS:
             raise ValueError('Foto harus berupa JPG, PNG, atau WebP dengan dimensi yang wajar.')
-        image = ImageOps.exif_transpose(original).convert('RGB')
-        image.thumbnail((1600, 1600))
+        source = ImageOps.exif_transpose(original).convert('RGBA')
+        source.thumbnail((1600, 1600))
+        image = Image.new('RGB', source.size, 'white')
+        image.paste(source, mask=source.getchannel('A'))
         width, height = image.size
         scale = min(60 / width, 75 / height)
         buffer = BytesIO()
@@ -172,7 +222,7 @@ def render_template(content, context, photos):
         inline_image(template, photos[value['image']]) if isinstance(value, dict) else value
         for key, value in context.items()
     }
-    environment = SandboxedEnvironment(undefined=StrictUndefined, autoescape=True)
+    environment = WordEnvironment(undefined=StrictUndefined, autoescape=True)
     template.render(prepared, jinja_env=environment)
     output = BytesIO()
     template.save(output)

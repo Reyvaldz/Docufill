@@ -1,9 +1,8 @@
-﻿"""IT Reporting endpoints and additive SQLite tables."""
+"""IT Reporting endpoints and additive SQLite tables."""
 
 from datetime import date, time
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from io import BytesIO
 import json
 import re
 from typing import Annotated
@@ -11,7 +10,7 @@ from uuid import uuid4
 from zipfile import BadZipFile
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from jinja2 import TemplateError
 from lxml import etree
 from PIL import Image
@@ -90,8 +89,8 @@ def public_master(master):
 
 
 def download(content, filename):
-    return StreamingResponse(BytesIO(content), media_type=WORD_TYPE,
-                             headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+    return Response(content, media_type=WORD_TYPE,
+                             headers={'Cache-Control': 'private, no-store', 'Content-Disposition': f'attachment; filename="{filename}"'})
 
 
 @router.get('/templates')

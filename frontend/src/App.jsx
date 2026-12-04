@@ -23,6 +23,7 @@ import {
 import BrandLogo from './components/BrandLogo.jsx'
 import DocumentTable from './components/DocumentTable.jsx'
 import { FormField, Modal, ModalActions } from './components/Modal.jsx'
+import ITReporting from './components/ITReporting.jsx'
 import TemplateTabs from './components/TemplateTabs.jsx'
 import {
   buildSubmissionName,
@@ -60,6 +61,7 @@ const navigation = [
   { label: 'Templates', icon: FileText, target: 'templates' },
   { label: 'Documents', icon: FolderKanban, target: 'documents' },
   { label: 'All Documents', icon: Files, target: 'all-documents' },
+  { label: 'IT Reporting', icon: FilePlus, target: 'it-reporting' },
 ]
 
 const pageTitles = {
@@ -68,6 +70,7 @@ const pageTitles = {
   documents: 'Documents',
   'all-documents': 'All Documents',
   'email-templates': 'Templates',
+  'it-reporting': 'IT Reporting',
 }
 
 const WALLPAPER_STORAGE_KEY = 'docufill.wallpaper'
@@ -1655,6 +1658,8 @@ function App() {
             <div className="rounded-2xl bg-white p-6 text-sm text-slate-500 shadow-card">
               Loading…
             </div>
+          ) : activeSection === 'it-reporting' ? (
+            <ITReporting apiUrl={API_URL} />
           ) : activeSection === 'dashboard' ? (
             <section className="space-y-8">
               <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
