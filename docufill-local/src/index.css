@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body { @apply min-w-80 bg-slate-100 font-sans text-slate-900; }
+  :focus-visible { @apply outline outline-2 outline-offset-4 outline-teal-600; }
+}
+
+@layer components {
+  .card { @apply rounded-2xl bg-white p-5 shadow-card ring-1 ring-slate-200 sm:p-6; }
+  .button { @apply inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60; }
+  .primary { @apply border-brand-500 bg-brand-500 text-white hover:bg-brand-600; }
+  .input { @apply mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900; }
+}

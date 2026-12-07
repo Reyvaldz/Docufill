@@ -1,0 +1,43 @@
+import { test, expect } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+
+const sample = (name) => fileURLToPath(new URL('../../samples/' + name, import.meta.url))
+
+test('review, simpan versi, dan buka ulang template di Edge', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Belum ada template')).toBeVisible()
+  await page.getByRole('button', { name: 'Tambah template' }).click()
+  await page.getByLabel('Nama template').fill('Form pengujian')
+  await page.getByLabel('Divisi', { exact: true }).selectOption('IT')
+  await page.getByLabel('File template').setInputFiles(sample('form-dummy.xlsx'))
+  await page.getByRole('button', { name: 'Analisis template' }).click()
+  await expect(page.getByRole('heading', { name: 'Review template' })).toBeVisible()
+  await page.getByRole('checkbox', { name: /Dropdown D1/ }).check()
+  await page.getByRole('button', { name: 'Simpan dengan field terpilih' }).click()
+  await expect(page.getByText('1 field dikonfirmasi')).toBeVisible()
+  await page.getByRole('button', { name: 'Tambah versi' }).click()
+  await page.getByLabel('File template').setInputFiles(sample('form-dummy.xlsx'))
+  await page.getByRole('button', { name: 'Analisis template' }).click()
+  await page.getByRole('button', { name: 'Simpan tanpa konfirmasi' }).click()
+  await expect(page.getByText('Belum dikonfirmasi')).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Pustaka Template' }).click()
+  await expect(page.getByText('Versi 2 · form-dummy.xlsx')).toBeVisible()
+  const firstVersion = page.getByRole('listitem').filter({ hasText: 'Versi 1 · form-dummy.xlsx' })
+  const downloadPromise = page.waitForEvent('download')
+  await firstVersion.getByRole('button', { name: 'Unduh asli' }).click()
+  expect((await downloadPromise).suggestedFilename()).toBe('form-dummy.xlsx')
+  await firstVersion.getByRole('button', { name: 'Lihat review' }).click()
+  await expect(page.getByText(/Form!B1.*Dikonfirmasi/)).toBeVisible()
+})
+
+test('menganalisis DOCX dan membatalkan upload sebelum menyimpan', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tambah template' }).click()
+  await page.getByLabel('Nama template').fill('Laporan pengujian')
+  await page.getByLabel('File template').setInputFiles(sample('laporan-dummy.docx'))
+  await page.getByRole('button', { name: 'Analisis template' }).click()
+  await expect(page.getByRole('heading', { name: 'Kandidat field (6)' })).toBeVisible()
+  await page.getByRole('button', { name: 'Batal' }).click()
+  await expect(page.getByText('Pustaka masih kosong')).toBeVisible()
+})
