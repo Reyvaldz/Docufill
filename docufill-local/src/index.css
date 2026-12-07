@@ -3,13 +3,51 @@
 @tailwind utilities;
 
 @layer base {
-  body { @apply min-w-80 bg-slate-100 font-sans text-slate-900; }
+  body { @apply bg-[#f5f7fa] font-sans text-slate-900 antialiased; }
   :focus-visible { @apply outline outline-2 outline-offset-4 outline-teal-600; }
 }
 
 @layer components {
-  .card { @apply rounded-2xl bg-white p-5 shadow-card ring-1 ring-slate-200 sm:p-6; }
-  .button { @apply inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60; }
-  .primary { @apply border-brand-500 bg-brand-500 text-white hover:bg-brand-600; }
-  .input { @apply mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900; }
+  .app-shell { @apply min-h-screen lg:grid lg:grid-cols-[240px_minmax(0,1fr)]; }
+  .sidebar { @apply flex flex-col bg-[#101e2f] px-4 py-4 text-white sm:px-6 lg:sticky lg:top-0 lg:h-screen lg:p-6; }
+  .sidebar-nav { @apply mt-4 flex flex-wrap gap-1 lg:mt-12 lg:flex-col; }
+  .sidebar-nav button { @apply flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-300 hover:bg-white/10 disabled:opacity-60; }
+  .sidebar-nav button[aria-current] { @apply bg-teal-800/80 text-white; }
+  .sidebar-note { @apply mt-auto hidden items-center gap-2 border-t border-white/15 pt-5 text-xs font-medium text-slate-300 lg:flex; }
+  .main-content { @apply mx-auto w-full min-w-0 max-w-6xl px-4 py-6 sm:px-8 sm:py-9 lg:px-10; }
+  .page-heading { @apply mb-6 flex flex-wrap items-end justify-between gap-3; }
+  .page-heading h1 { @apply text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl; }
+  .page-heading p { @apply mt-1 text-sm text-slate-600; }
+  .skip-link { @apply fixed left-4 top-4 z-50 rounded-lg bg-white p-3 text-slate-950; }
+  .skip-link:not(:focus) { clip-path: inset(50%); }
+  .card { @apply rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5; }
+  .button { @apply inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60; }
+  .primary { @apply border-teal-700 bg-teal-700 text-white hover:border-teal-800 hover:bg-teal-800; }
+  .input { @apply mt-1.5 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 placeholder:text-slate-500; }
+  .text-button { @apply inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60; }
+  .welcome { @apply relative isolate overflow-hidden rounded-2xl bg-gradient-to-br from-[#12333c] to-[#126a63] px-5 py-7 text-white sm:p-8 lg:px-9; }
+  .welcome-button { @apply border-white text-teal-900; }
+  .welcome-art { @apply pointer-events-none absolute bottom-0 right-0 hidden h-full w-64 items-center justify-center text-white/40 md:flex lg:w-72; }
+  .welcome-art span { @apply absolute size-48 rounded-full border border-white/15 bg-white/5; }
+  .welcome-art svg { @apply absolute h-28 w-24 rounded-xl border border-white/25 bg-[#2b746d] p-4; }
+  .welcome-art svg:nth-of-type(1) { @apply -translate-x-8 -translate-y-3 -rotate-12; }
+  .welcome-art svg:nth-of-type(2) { @apply translate-x-8 translate-y-3 rotate-12 text-teal-100; }
+  .file-icon { @apply inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-800; }
+  .file-excel { @apply bg-teal-50 text-teal-800; }
+  .empty-state { @apply mt-3 flex flex-col items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-7 text-center; }
+  .privacy summary { @apply flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-slate-800; }
+  .privacy summary::-webkit-details-marker { display: none; }
+  .privacy[open] summary svg:last-child { @apply rotate-180; }
+  .steps { @apply mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-200 pb-4 text-sm font-medium text-slate-600; }
+  .steps li { @apply flex items-center gap-2; }
+  .steps li span { @apply inline-flex size-7 items-center justify-center rounded-full bg-slate-100 text-xs font-bold; }
+  .steps li[aria-current] { @apply font-bold text-teal-900; }
+  .steps li[aria-current] span { @apply bg-teal-700 text-white; }
+  .workflow-actions { @apply mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4; }
+  .upload-picker { @apply relative flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-teal-300 bg-teal-50 p-5 text-center text-teal-900 hover:border-teal-600; }
+  .upload-picker:focus-within { @apply outline outline-2 outline-offset-4 outline-teal-600; }
+  .upload-picker input { @apply absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed; }
+  .message { @apply mb-4 rounded-xl border p-3 text-sm font-medium; }
+  .success { @apply border-teal-200 bg-teal-50 text-teal-900; }
+  .failure { @apply border-red-200 bg-red-50 text-red-900; }
 }
