@@ -194,7 +194,28 @@ def inspect_template(content):
     return {'fields': list(fields.values()), 'groups': list(groups.values())}
 
 
-def inline_image(template, content):
+class NamedInlineImage(InlineImage):
+    def __init__(self, template, descriptor, name, *, width, height):
+        super().__init__(template, descriptor, width=width, height=height)
+        self.name = name
+
+    def _insert_image(self):
+        picture = self.tpl.current_rendering_part.new_pic_inline(
+            self.image_descriptor, self.width, self.height,
+        )
+        if self.name:
+            picture.docPr.set('name', self.name)
+            picture.graphic.graphicData.pic.nvPicPr.cNvPr.set('name', self.name)
+        return (
+            f'</w:t></w:r><w:r><w:drawing>{picture.xml}</w:drawing></w:r><w:r>'
+            '<w:t xml:space="preserve">'
+        )
+
+
+def inline_image(template, photo):
+    content, filename = photo
+    name = PurePosixPath(filename.replace('\\', '/')).name
+    name = re.sub(r'[\x00-\x1f]', '', name)[:255]
     with Image.open(BytesIO(content)) as original:
         if original.format not in {'JPEG', 'PNG', 'WEBP'} or original.width * original.height > MAX_IMAGE_PIXELS:
             raise ValueError('Foto harus berupa JPG, PNG, atau WebP dengan dimensi yang wajar.')
@@ -207,7 +228,7 @@ def inline_image(template, content):
         buffer = BytesIO()
         image.save(buffer, format='JPEG', quality=85, optimize=True)
         buffer.seek(0)
-    return InlineImage(template, buffer, width=Mm(width * scale), height=Mm(height * scale))
+    return NamedInlineImage(template, buffer, name, width=Mm(width * scale), height=Mm(height * scale))
 
 
 def render_template(content, context, photos):
