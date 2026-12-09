@@ -77,7 +77,7 @@ const pageTitles = {
 const WALLPAPER_STORAGE_KEY = 'docufill.wallpaper'
 const THEME_STORAGE_KEY = 'docufill.theme'
 const wallpaperPresets = [
-  { id: 'plain', label: 'Polos', background: '#f1f5f9' },
+  { id: 'plain', label: 'Polos', background: '#f6f7fb' },
   {
     id: 'ocean',
     label: 'Biru laut',
@@ -721,7 +721,7 @@ function App() {
       wallpaper.type === 'image'
         ? '#e2e8f0'
         : theme === 'dark'
-          ? '#0f172a'
+          ? '#131925'
           : activePreset.id === 'plain'
             ? activePreset.background
             : '#e2e8f0',
@@ -1666,12 +1666,12 @@ function App() {
             style={{
               backgroundColor:
                 wallpaperTextColor === '#f8fafc'
-                  ? 'rgba(15, 23, 42, 0.72)'
-                  : 'rgba(248, 250, 252, 0.78)',
+                  ? 'rgba(24, 30, 46, 0.93)'
+                  : 'rgba(255, 255, 255, 0.9)',
               borderColor:
                 wallpaperTextColor === '#f8fafc'
-                  ? 'rgba(248, 250, 252, 0.28)'
-                  : 'rgba(15, 23, 42, 0.16)',
+                  ? 'rgba(204, 204, 237, 0.18)'
+                  : 'rgba(70, 65, 115, 0.13)',
             }}
           >
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -1777,7 +1777,7 @@ function App() {
           {notice && (
             <div
               role="status"
-              className="mb-6 flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900"
+              className="workspace-notice mb-6 flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900"
             >
               {notice}
               <button type="button" onClick={() => setNotice('')} aria-label="Tutup pemberitahuan">
@@ -1787,7 +1787,8 @@ function App() {
           )}
 
           {loading ? (
-            <div className="rounded-2xl bg-white p-6 text-sm text-slate-500 shadow-card">
+            <div role="status" className="workspace-loading card flex items-center gap-3 text-sm text-slate-600">
+              <span aria-hidden="true" />
               Memuat data DocuFill…
             </div>
           ) : activeSection === 'dashboard' ? (
@@ -1813,13 +1814,13 @@ function App() {
               <section aria-label="Ringkasan dokumen" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {stats.map(({ label, value, icon: Icon, accent }) => (
                   <div key={label} className="workspace-metric card">
-                    <div className="mb-4 flex items-center justify-between">
-                      <div className={`flex h-11 w-11 items-center justify-center rounded-xl ${accent}`}>
-                        <Icon size={18} />
-                      </div>
+                    <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${accent}`}>
+                      <Icon size={18} aria-hidden="true" />
                     </div>
-                    <p className="text-sm text-slate-500">{label}</p>
-                    <p className="mt-1 text-3xl font-semibold tabular-nums text-slate-900">{value}</p>
+                    <div className="min-w-0">
+                      <p className="text-sm text-slate-500">{label}</p>
+                      <p className="text-2xl font-semibold leading-tight tabular-nums text-slate-900">{value}</p>
+                    </div>
                   </div>
                 ))}
               </section>
@@ -2243,7 +2244,7 @@ function App() {
             </section>
           ) : (
             <section className="card">
-                <h3 className="mb-4 text-xl font-semibold text-slate-900">All documents</h3>
+                <h3 className="mb-4 text-xl font-semibold text-slate-900">Daftar dokumen</h3>
                 <DocumentTable
                   documents={documents}
                   onDelete={deleteDocument}
