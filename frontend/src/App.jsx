@@ -333,6 +333,50 @@ function FieldOptionsEditor({
   )
 }
 
+function appendPhotoUploads(formData, photos) {
+  photos.forEach(({ file, name, extension }) => {
+    const stem = name.replace(/[<>:"/\\|?*]/g, '_').trim().replace(/[. ]+$/, '')
+    formData.append('photos', file, stem ? stem + (extension || '.image') : file.name)
+  })
+}
+
+function EvidencePhotoList({ photos, setPhotos }) {
+  return (
+    <ul className="space-y-2">
+      {photos.map(({ file, name, extension }, index) => (
+        <li key={`${file.name}:${file.size}:${file.lastModified}`} className="flex items-end gap-2 text-xs text-slate-600">
+          <label className="min-w-0 flex-1">
+            Nama foto {index + 1}
+            <span className="mt-1 flex items-center gap-1">
+              <input
+                type="text"
+                value={name}
+                maxLength={80}
+                onChange={(event) => {
+                  const nextName = event.target.value
+                  setPhotos((current) => current.map((photo, photoIndex) =>
+                    photoIndex === index ? { ...photo, name: nextName } : photo,
+                  ))
+                }}
+                className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-slate-900"
+              />
+              {extension && <span className="shrink-0">{extension}</span>}
+            </span>
+          </label>
+          <button
+            type="button"
+            onClick={() => setPhotos((current) => current.filter((_, photoIndex) => photoIndex !== index))}
+            aria-label={`Hapus foto ${name || file.name}`}
+            className="shrink-0 py-1.5 text-red-700"
+          >
+            Hapus
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function App() {
   const [dashboard, setDashboard] = useState(defaultDashboard)
   const [templates, setTemplates] = useState([])
@@ -954,11 +998,11 @@ function App() {
         setNotice('Maksimal 10 foto untuk setiap folder.')
         return
       }
-      if (evidencePhotos.some((photo) => photo.size > 8 * 1024 * 1024)) {
+      if (evidencePhotos.some((photo) => photo.file.size > 8 * 1024 * 1024)) {
         setNotice('Ukuran setiap foto maksimal 8 MB.')
         return
       }
-      const newPhotoBytes = evidencePhotos.reduce((total, photo) => total + photo.size, 0)
+      const newPhotoBytes = evidencePhotos.reduce((total, photo) => total + photo.file.size, 0)
       if (currentPhotoBytes + newPhotoBytes > 30 * 1024 * 1024) {
         setNotice('Total ukuran foto maksimal 30 MB.')
         return
@@ -1046,7 +1090,7 @@ function App() {
         )
         if (editingFolderName && evidencePhotos.length) {
           const formData = new FormData()
-          evidencePhotos.forEach((photo) => formData.append('photos', photo))
+          appendPhotoUploads(formData, evidencePhotos)
           try {
             await axios.post(
               `${API_URL}/documents/${editingDocumentId}/photos`,
@@ -1068,7 +1112,7 @@ function App() {
           const formData = new FormData()
           formData.append('payload', JSON.stringify(payload))
           formData.append('folder_name', folderName.trim())
-          evidencePhotos.forEach((photo) => formData.append('photos', photo))
+          appendPhotoUploads(formData, evidencePhotos)
           generatedDocument = await axios.post(
             `${API_URL}/documents/generate-folder`,
             formData,
@@ -1285,7 +1329,7 @@ function App() {
   const appendEvidencePhotos = (files) => {
     setEvidencePhotos((current) => {
       const selected = new Set(
-        current.map((photo) => `${photo.name}:${photo.size}:${photo.lastModified}`),
+        current.map(({ file }) => `${file.name}:${file.size}:${file.lastModified}`),
       )
       const additions = files.filter((photo) => {
         const key = `${photo.name}:${photo.size}:${photo.lastModified}`
@@ -1293,7 +1337,11 @@ function App() {
         selected.add(key)
         return true
       })
-      return [...current, ...additions]
+      return [...current, ...additions.map((file) => {
+        const dot = file.name.lastIndexOf('.')
+        const extension = dot > 0 ? file.name.slice(dot) : ''
+        return { file, name: extension ? file.name.slice(0, dot) : file.name, extension }
+      })]
     })
   }
 
@@ -2479,28 +2527,7 @@ function App() {
                     />
                   </label>
                   {evidencePhotos.length ? (
-                    <ul className="space-y-1">
-                      {evidencePhotos.map((photo, index) => (
-                        <li
-                          key={`${photo.name}:${photo.lastModified}:${index}`}
-                          className="flex items-center justify-between gap-2 text-xs text-slate-600"
-                        >
-                          <span className="truncate">{photo.name}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEvidencePhotos((current) =>
-                                current.filter((_, photoIndex) => photoIndex !== index),
-                              )
-                            }
-                            aria-label={`Hapus foto ${photo.name}`}
-                            className="shrink-0 text-red-700"
-                          >
-                            Hapus
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                    <EvidencePhotoList photos={evidencePhotos} setPhotos={setEvidencePhotos} />
                   ) : (
                     <p className="text-xs text-slate-500">
                       Foto yang ditambahkan akan tercantum di sini.
@@ -2577,28 +2604,7 @@ function App() {
                         />
                       </label>
                       {evidencePhotos.length > 0 ? (
-                        <ul className="space-y-1">
-                          {evidencePhotos.map((photo, index) => (
-                            <li
-                              key={`${photo.name}:${photo.lastModified}:${index}`}
-                              className="flex items-center justify-between gap-2 text-xs text-slate-600"
-                            >
-                              <span className="truncate">{photo.name}</span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEvidencePhotos((current) =>
-                                    current.filter((_, photoIndex) => photoIndex !== index),
-                                  )
-                                }
-                                aria-label={`Hapus foto ${photo.name}`}
-                                className="shrink-0 text-red-700"
-                              >
-                                Hapus
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
+                        <EvidencePhotoList photos={evidencePhotos} setPhotos={setEvidencePhotos} />
                       ) : (
                         <p className="text-xs text-slate-500">
                           Maksimal 10 foto, 8 MB per foto dan total 30 MB. Foto tersimpan di DocuFill.
