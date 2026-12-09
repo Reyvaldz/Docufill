@@ -15,9 +15,11 @@ import {
   Moon,
   Pencil,
   Plus,
+  Search,
   Send,
   Sun,
   Trash2,
+  UploadCloud,
   X,
 } from 'lucide-react'
 import BrandLogo from './components/BrandLogo.jsx'
@@ -59,17 +61,17 @@ const defaultDashboard = {
 
 const navigation = [
   { label: 'Dashboard', icon: LayoutGrid, target: 'dashboard' },
-  { label: 'Templates', icon: FileText, target: 'templates' },
-  { label: 'Documents', icon: FolderKanban, target: 'documents' },
-  { label: 'All Documents', icon: Files, target: 'all-documents' },
+  { label: 'Pustaka Template', icon: FileText, target: 'templates' },
+  { label: 'Dokumen Terbaru', icon: FolderKanban, target: 'documents' },
+  { label: 'Semua Dokumen', icon: Files, target: 'all-documents' },
 ]
 
 const pageTitles = {
   dashboard: 'Dashboard',
-  templates: 'Templates',
-  documents: 'Documents',
-  'all-documents': 'All Documents',
-  'email-templates': 'Templates',
+  templates: 'Pustaka Template',
+  documents: 'Dokumen Terbaru',
+  'all-documents': 'Semua Dokumen',
+  'email-templates': 'Template Email',
 }
 
 const WALLPAPER_STORAGE_KEY = 'docufill.wallpaper'
@@ -394,6 +396,7 @@ function App() {
   const [theme, setTheme] = useState(loadSavedTheme)
   const [wallpaperBusy, setWallpaperBusy] = useState(false)
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
+  const [templateQuery, setTemplateQuery] = useState('')
   const [selectedTemplateDivisionId, setSelectedTemplateDivisionId] = useState('all')
   const [returnToTemplatePicker, setReturnToTemplatePicker] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -496,12 +499,17 @@ function App() {
       (template) => String(template.category_id) === String(category.id),
     ),
   }))
-  const visibleTemplateDivisions = templateDivisions.filter(
-    (division) =>
-      (selectedTemplateDivisionId === 'all' ||
-        String(division.id) === selectedTemplateDivisionId) &&
-      division.templates.length > 0,
-  )
+  const templateSearch = templateQuery.trim().toLocaleLowerCase('id-ID')
+  const visibleTemplateDivisions = templateDivisions
+    .filter((division) => selectedTemplateDivisionId === 'all' ||
+      String(division.id) === selectedTemplateDivisionId)
+    .map((division) => ({
+      ...division,
+      templates: division.templates.filter((template) =>
+        [division.name, template.name, template.description].some((value) =>
+          value?.toLocaleLowerCase('id-ID').includes(templateSearch))),
+    }))
+    .filter((division) => division.templates.length > 0)
   const selectedCategory = categories.find(
     (category) => String(category.id) === selectedCategoryId,
   )
@@ -1248,6 +1256,12 @@ function App() {
     }
   }
 
+  const openTemplateUpload = () => {
+    setReturnToTemplatePicker(false)
+    setTemplateUploadError('')
+    setDialog('upload-template')
+  }
+
   const uploadTemplate = async (event) => {
     event.preventDefault()
     setTemplateUploadError('')
@@ -1615,12 +1629,11 @@ function App() {
             <div className="workspace-brand flex items-center gap-3">
               <BrandLogo />
               <div>
-                <p className="text-xs uppercase tracking-[0.22em] text-slate-400">Internal</p>
-                <h1 className="text-xl font-semibold">DocuFill</h1>
+                <p className="text-xl font-bold tracking-tight">DocuFill</p>
               </div>
             </div>
 
-            <nav className="workspace-navigation space-y-1" aria-label="Main navigation">
+            <nav className="workspace-navigation space-y-1" aria-label="Navigasi utama">
               {navigation.map((item) => (
                 <button
                   key={item.label}
@@ -1645,7 +1658,6 @@ function App() {
             </nav>
           </div>
 
-          <p className="text-xs text-slate-500">Personal workspace</p>
         </aside>
 
         <main className="workspace-main min-w-0 flex-1">
@@ -1664,18 +1676,12 @@ function App() {
           >
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <p
-                  className="text-sm font-medium uppercase tracking-[0.2em]"
-                  style={{ color: wallpaperTextColor, textShadow: wallpaperTextShadow }}
-                >
-                  DocuFill
-                </p>
-                <h2
+                <h1
                   className="workspace-title"
                   style={{ color: wallpaperTextColor, textShadow: wallpaperTextShadow }}
                 >
                   {pageTitles[activeSection]}
-                </h2>
+                </h1>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -1705,7 +1711,7 @@ function App() {
                     onClick={exportReport}
                     className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-300"
                   >
-                    Export report
+                    Ekspor laporan
                   </button>
                 )}
                 {activeSection === 'documents' && (
@@ -1721,11 +1727,7 @@ function App() {
                 {activeSection === 'templates' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setReturnToTemplatePicker(false)
-                      setTemplateUploadError('')
-                      setDialog('upload-template')
-                    }}
+                    onClick={openTemplateUpload}
                     className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700"
                   >
                     <Plus size={16} />
@@ -1745,8 +1747,8 @@ function App() {
               </div>
             </div>
             <nav
-              className="workspace-mobile-nav mt-5 flex gap-2 overflow-x-auto lg:hidden"
-              aria-label="Main navigation"
+              className="workspace-mobile-nav mt-4 grid grid-cols-2 gap-2 sm:flex lg:hidden"
+              aria-label="Navigasi utama"
             >
               {navigation.map((item) => (
                 <button
@@ -1759,12 +1761,13 @@ function App() {
                       ? 'page'
                       : undefined
                   }
-                  className={`whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium shadow-sm ${
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium shadow-sm ${
                     activeSection === item.target
                       ? 'bg-brand-600 text-white'
                       : 'bg-white text-slate-700'
                   }`}
                 >
+                  <item.icon size={16} className="shrink-0" aria-hidden="true" />
                   {item.label}
                 </button>
               ))}
@@ -1785,11 +1788,29 @@ function App() {
 
           {loading ? (
             <div className="rounded-2xl bg-white p-6 text-sm text-slate-500 shadow-card">
-              Loading…
+              Memuat data DocuFill…
             </div>
           ) : activeSection === 'dashboard' ? (
-            <section className="space-y-8">
-              <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <section className="space-y-6">
+              <section className="workspace-welcome">
+                <div>
+                  <h2>Mulai dari template Anda</h2>
+                  <p>Pilih template untuk mengisi dokumen. Jika belum ada, unggah file Word atau Excel.</p>
+                  <div className="workspace-welcome-actions">
+                    <button type="button" onClick={() => openNewDocument(null, 'document', false)}>
+                      <FilePlus size={18} aria-hidden="true" /> Buat dokumen
+                    </button>
+                    <button type="button" onClick={openTemplateUpload}>
+                      <Plus size={18} aria-hidden="true" /> Tambah template
+                    </button>
+                  </div>
+                </div>
+                <div className="workspace-welcome-art" aria-hidden="true">
+                  <FileText size={56} strokeWidth={1.25} />
+                  <Files size={56} strokeWidth={1.25} />
+                </div>
+              </section>
+              <section aria-label="Ringkasan dokumen" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {stats.map(({ label, value, icon: Icon, accent }) => (
                   <div key={label} className="workspace-metric card">
                     <div className="mb-4 flex items-center justify-between">
@@ -1897,14 +1918,23 @@ function App() {
                 aria-labelledby="templates-tab"
                 className="card"
               >
-                <div className="mb-6">
-                  <p className="text-sm font-medium uppercase tracking-[0.2em] text-slate-500">
-                    Pustaka template
-                  </p>
-                  <h3 className="text-xl font-semibold text-slate-900">Template per divisi</h3>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Pilih divisi untuk menemukan template. Saat menambahkan template, tentukan divisinya.
-                  </p>
+                <div className="mb-5">
+                  <h2 className="text-xl font-semibold text-slate-900">Template per divisi</h2>
+                  {catalogTemplates.length > 0 && (
+                    <label className="mt-4 block max-w-md text-sm font-semibold text-slate-800">
+                      Cari template
+                      <span className="relative mt-1.5 block">
+                        <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 text-slate-500" />
+                        <input
+                          type="search"
+                          value={templateQuery}
+                          onChange={(event) => setTemplateQuery(event.target.value)}
+                          placeholder="Cari nama template atau divisi"
+                          className="min-h-11 w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm font-normal"
+                        />
+                      </span>
+                    </label>
+                  )}
                 </div>
 
                 <div
@@ -1952,9 +1982,21 @@ function App() {
                   </div>
                 )}
                 {catalogTemplates.length > 0 && !visibleTemplateDivisions.length && (
-                  <p className="rounded-xl bg-slate-50 p-5 text-center text-sm text-slate-500">
-                    Belum ada template di divisi ini.
-                  </p>
+                  <div className="rounded-xl bg-slate-50 p-5 text-center">
+                    <p className="text-sm text-slate-600">
+                      {templateSearch ? 'Template tidak ditemukan. Coba kata kunci lain.' : 'Belum ada template di divisi ini.'}
+                    </p>
+                    <button
+                      type="button"
+                      className="mt-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50"
+                      onClick={() => {
+                        setTemplateQuery('')
+                        setSelectedTemplateDivisionId('all')
+                      }}
+                    >
+                      Tampilkan semua template
+                    </button>
+                  </div>
                 )}
                 <div className="space-y-8">
                   {visibleTemplateDivisions.map((division) => (
@@ -3386,10 +3428,7 @@ function App() {
             {templateUploadError && (
               <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{templateUploadError}</p>
             )}
-            <p className="rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-900">
-              Isi detail template, pilih divisi, lalu unggah file Excel (.xlsx) atau Word (.docx). Setelah diunggah, Anda bisa menambahkan
-              pilihan dropdown sendiri di pengaturan form.
-            </p>
+            <p className="text-sm text-slate-600">Pilih divisi dan file. Setelah mengunggah, Anda bisa meninjau kolom isian template.</p>
             <section className="space-y-4 rounded-xl border border-slate-200 p-4">
               <h3 className="text-sm font-semibold text-slate-900">Informasi template</h3>
               <FormField name="name" label="Nama template" required />
@@ -3410,7 +3449,7 @@ function App() {
               </label>
               <FormField name="description" label="Deskripsi (opsional)" />
             </section>
-            <section className="space-y-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4"
+            <section className="workspace-file-picker"
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault()
@@ -3422,23 +3461,24 @@ function App() {
                 setTemplateUploadError('')
               }}>
               <label className="block text-sm font-semibold text-slate-800">
-                File template
+                <span className="mb-2 flex items-center gap-2"><UploadCloud size={20} aria-hidden="true" /> File template</span>
                 <input
                   name="file"
                   type="file"
                   accept=".xlsx,.docx"
+                  onChange={() => setTemplateUploadError('')}
                   required
                   className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                 />
               </label>
               <p className="text-xs text-slate-500">
-                Pilih atau tarik satu file .xlsx atau .docx ke kolom di atas.
+                Pilih atau seret satu file Word (.docx) atau Excel (.xlsx) ke area ini.
               </p>
             </section>
             <ModalActions
               onCancel={() => setDialog(null)}
               saving={saving}
-              submitLabel="Unggah template"
+              submitLabel="Unggah dan lanjutkan"
             />
           </form>
         </Modal>

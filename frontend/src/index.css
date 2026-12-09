@@ -244,11 +244,6 @@ input[type='number']::-webkit-outer-spin-button {
   box-shadow: inset 3px 0 #64d4bc;
 }
 
-.workspace-sidebar > p {
-  margin: 1rem .75rem 0;
-  color: #a7b8c9;
-}
-
 .workspace-main {
   max-width: 100rem;
   margin-inline: auto;
@@ -265,7 +260,6 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .workspace-title {
-  margin-top: .3rem;
   font-size: clamp(1.6rem, 3vw, 2.2rem);
   font-weight: 650;
   line-height: 1.15;
@@ -279,12 +273,118 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .workspace-mobile-nav button {
-  min-height: 2.5rem;
+  min-height: 2.75rem;
 }
 
 .workspace-mobile-nav button[aria-current='page'] {
   color: white;
   background: var(--accent);
+}
+
+.workspace-welcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: clamp(1.25rem, 4vw, 2.75rem);
+  border-radius: 1.125rem;
+  color: #f5fffc;
+  background: linear-gradient(120deg, #122f3a, #12645c);
+  box-shadow: var(--surface-shadow);
+}
+
+.workspace-welcome h2 {
+  font-size: clamp(1.55rem, 4vw, 2.65rem);
+  font-weight: 750;
+  letter-spacing: -.035em;
+  line-height: 1.12;
+}
+
+.workspace-welcome p {
+  max-width: 33rem;
+  margin-top: .65rem;
+  color: #d3f2eb;
+  line-height: 1.55;
+}
+
+.workspace-welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  margin-top: 1.25rem;
+}
+
+.workspace-welcome-actions button {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: .5rem;
+  border: 1px solid #b9e6dc;
+  border-radius: .65rem;
+  padding: .55rem .85rem;
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.workspace-welcome-actions button:first-child {
+  color: #134b47;
+  background: #f5fffc;
+}
+
+.workspace-welcome-actions button:first-child:hover {
+  background: #d8f6ee;
+}
+
+.workspace-welcome-actions button:last-child:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+.workspace .workspace-welcome-actions button:focus-visible {
+  outline-color: #fff;
+}
+
+.workspace-welcome-art {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .workspace-welcome-art {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    padding-inline: 1rem;
+    color: #d3f2eb;
+  }
+
+  .workspace-welcome-art svg {
+    box-sizing: content-box;
+    padding: 1rem;
+    border: 1px solid #83bfb4;
+    border-radius: 1.1rem;
+    background: #295d5a;
+    transform: rotate(-12deg);
+  }
+
+  .workspace-welcome-art svg + svg {
+    margin-inline-start: -1.2rem;
+    transform: translateY(.7rem) rotate(12deg);
+  }
+}
+
+.workspace-file-picker {
+  padding: 1rem;
+  border: 1px dashed var(--focus);
+  border-radius: .85rem;
+  background: var(--accent-soft);
+}
+
+.workspace-file-picker:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.workspace-file-picker > p {
+  margin-top: .65rem;
 }
 
 .workspace .card,

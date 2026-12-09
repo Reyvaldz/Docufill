@@ -1,8 +1,8 @@
 import { FileText, Mail } from 'lucide-react'
 
 const tabs = [
-  { id: 'templates', label: 'Templates Document', icon: FileText },
-  { id: 'email-templates', label: 'Templates Email', icon: Mail },
+  { id: 'templates', label: 'Template Dokumen', icon: FileText },
+  { id: 'email-templates', label: 'Template Email', icon: Mail },
 ]
 
 export default function TemplateTabs({ activeSection, onSelect }) {
