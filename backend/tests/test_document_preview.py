@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from io import BytesIO
@@ -6,9 +7,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
+from fastapi import UploadFile
 from openpyxl import Workbook, load_workbook
 
-from app.main import download_document_folder, get_document_folder_preview
+from app.main import add_document_photos, download_document_folder, get_document_folder_preview
 
 
 class DocumentPreviewTests(unittest.TestCase):
@@ -58,19 +60,34 @@ class DocumentPreviewTests(unittest.TestCase):
             photos = generated / 'document-7'
             photos.mkdir()
             (photos / 'foto.jpg').write_bytes(b'photo fixture')
+            (photos / 'arsip-lama.zip').write_bytes(b'not a photo')
+            (photos / 'folder-lama').mkdir()
+            first_photo = b'\xff\xd8\xfffirst'
+            second_photo = b'\xff\xd8\xffsecond'
 
             with patch('app.main.GENERATED_DIR', generated):
+                result = asyncio.run(add_document_photos(
+                    document.id,
+                    [
+                        UploadFile(BytesIO(first_photo), filename='foto.jpg'),
+                        UploadFile(BytesIO(second_photo), filename='baru.jpg'),
+                    ],
+                    db,
+                ))
+                self.assertEqual(2, result['photos_added'])
+                self.assertEqual(3, result['photo_count'])
                 response = download_document_folder(document.id, db)
             with ZipFile(BytesIO(response.body)) as archive:
                 self.assertIsNone(archive.testzip())
-                excel_entry, photo_entry = archive.namelist()
-                folder, excel_name = excel_entry.split('/')
-                self.assertLessEqual(len(folder.encode('utf-8')), 40)
-                self.assertLessEqual(len(excel_name.encode('utf-8')), 77)
-                self.assertTrue(excel_name.startswith('Survei 12_21_ Lantai 1'))
-                self.assertTrue(excel_name.endswith('.xlsx'))
-                self.assertEqual(folder + '/foto.jpg', photo_entry)
-                self.assertEqual(b'photo fixture', archive.read(photo_entry))
+                excel_entry, *photo_entries = archive.namelist()
+                self.assertNotIn('/', excel_entry)
+                self.assertLessEqual(len(excel_entry.encode('utf-8')), 77)
+                self.assertTrue(excel_entry.startswith('Survei 12_21_ Lantai 1'))
+                self.assertTrue(excel_entry.endswith('.xlsx'))
+                self.assertEqual({'foto.jpg', 'foto (2).jpg', 'baru.jpg'}, set(photo_entries))
+                self.assertEqual(b'photo fixture', archive.read('foto.jpg'))
+                self.assertEqual(first_photo, archive.read('foto (2).jpg'))
+                self.assertEqual(second_photo, archive.read('baru.jpg'))
                 extracted = archive.extract(excel_entry, generated / 'extracted')
             with open(extracted, 'rb') as excel:
                 self.assertEqual((generated / 'survey.xlsx').read_bytes(), excel.read())

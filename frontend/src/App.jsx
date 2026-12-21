@@ -415,6 +415,8 @@ function App() {
   const [applicationDate, setApplicationDate] = useState(getTodayDateInput)
   const [folderName, setFolderName] = useState('')
   const [evidencePhotos, setEvidencePhotos] = useState([])
+  const [documentSaveError, setDocumentSaveError] = useState('')
+  const [savedDocumentForm, setSavedDocumentForm] = useState('')
   const [editingFolderName, setEditingFolderName] = useState('')
   const [editingFolderPhotos, setEditingFolderPhotos] = useState([])
   const [templateAnalysis, setTemplateAnalysis] = useState(null)
@@ -430,6 +432,7 @@ function App() {
   const [templateHiddenFields, setTemplateHiddenFields] = useState([])
   const [folderPreview, setFolderPreview] = useState(null)
   const [downloadedPreviewId, setDownloadedPreviewId] = useState(null)
+  const [gmailDraftUrl, setGmailDraftUrl] = useState('')
   const [folderWorkflowStep, setFolderWorkflowStep] = useState('review')
   const [folderWorkflowError, setFolderWorkflowError] = useState('')
   const [selectedEmailRecipients, setSelectedEmailRecipients] = useState([])
@@ -781,6 +784,7 @@ function App() {
     setApplicationDate(getTodayDateInput())
     setFolderName('')
     setEvidencePhotos([])
+    setDocumentSaveError('')
     setEditingFolderName('')
     setEditingFolderPhotos([])
     setTemplateAnalysis(null)
@@ -983,10 +987,16 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
+  const documentFormSnapshot = JSON.stringify([documentName, formFields, customFields, itemRows])
+  const savePhotosOnly = documentMode === 'edit' && editingFolderName && evidencePhotos.length > 0 &&
+    documentFormSnapshot === savedDocumentForm
+
   const generateDocument = async (event) => {
     event.preventDefault()
+    if (saving) return
+    setDocumentSaveError('')
     if (!templateAnalysis) {
-      setNotice('Analisis template belum selesai.')
+      setDocumentSaveError('Analisis template belum selesai.')
       return
     }
 
@@ -1003,16 +1013,16 @@ function App() {
           ? editingFolderPhotos.reduce((total, photo) => total + photo.size, 0)
           : 0
       if (currentPhotoCount + evidencePhotos.length > 10) {
-        setNotice('Maksimal 10 foto untuk setiap folder.')
+        setDocumentSaveError('Maksimal 10 foto untuk setiap folder.')
         return
       }
       if (evidencePhotos.some((photo) => photo.file.size > 8 * 1024 * 1024)) {
-        setNotice('Ukuran setiap foto maksimal 8 MB.')
+        setDocumentSaveError('Ukuran setiap foto maksimal 8 MB.')
         return
       }
       const newPhotoBytes = evidencePhotos.reduce((total, photo) => total + photo.file.size, 0)
       if (currentPhotoBytes + newPhotoBytes > 30 * 1024 * 1024) {
-        setNotice('Total ukuran foto maksimal 30 MB.')
+        setDocumentSaveError('Total ukuran foto maksimal 30 MB.')
         return
       }
     }
@@ -1021,7 +1031,7 @@ function App() {
     if (documentMode === 'create') {
       const trimmedFolderName = folderName.trim()
       if (isFolderCreation && !trimmedFolderName) {
-        setNotice('Isi nama folder dokumen terlebih dahulu.')
+        setDocumentSaveError('Isi nama folder dokumen terlebih dahulu.')
         return
       }
       if (isFolderCreation && (
@@ -1032,7 +1042,7 @@ function App() {
         /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(trimmedFolderName) ||
         ['.', '..'].includes(trimmedFolderName)
       )) {
-        setNotice('Nama folder berisi karakter yang tidak diizinkan.')
+        setDocumentSaveError('Nama folder berisi karakter yang tidak diizinkan.')
         return
       }
       submissionData = {
@@ -1045,7 +1055,7 @@ function App() {
         !submissionData.applicantName ||
         !submissionData.applicationDate
       ) {
-        setNotice('Isi tujuan pengajuan, nama pemohon, dan tanggal pengajuan terlebih dahulu.')
+        setDocumentSaveError('Isi tujuan pengajuan, nama pemohon, dan tanggal pengajuan terlebih dahulu.')
         return
       }
       outputName = buildSubmissionName(submissionData)
@@ -1054,8 +1064,8 @@ function App() {
     const items = itemRows.filter((item) =>
       Object.values(item).some((value) => String(value || '').trim()),
     )
-    if (!items.length) {
-      setNotice('Isi setidaknya satu baris item sebelum membuat dokumen.')
+    if (!items.length && !savePhotosOnly) {
+      setDocumentSaveError('Isi setidaknya satu baris item sebelum menyimpan dokumen.')
       return
     }
 
@@ -1090,12 +1100,14 @@ function App() {
     setSaving(true)
     try {
       let generatedDocument
-      let photoUploadError = ''
       if (documentMode === 'edit') {
-        generatedDocument = await axios.put(
-          `${API_URL}/documents/${editingDocumentId}`,
-          payload,
-        )
+        if (!savePhotosOnly) {
+          generatedDocument = await axios.put(
+            `${API_URL}/documents/${editingDocumentId}`,
+            payload,
+          )
+          setSavedDocumentForm(documentFormSnapshot)
+        }
         if (editingFolderName && evidencePhotos.length) {
           const formData = new FormData()
           appendPhotoUploads(formData, evidencePhotos)
@@ -1106,9 +1118,14 @@ function App() {
             )
           } catch (error) {
             console.error('Unable to add photos to document folder', error)
-            photoUploadError =
-              error.response?.data?.detail || 'Foto tambahan gagal disimpan.'
+            const detail = error.response?.data?.detail
+            const message = typeof detail === 'string' ? detail
+              : error.response?.status === 413 ? 'Server menolak ukuran kiriman foto.'
+              : 'Foto tambahan gagal disimpan. Coba simpan kembali.'
+            setDocumentSaveError(savePhotosOnly ? message : `Excel sudah diperbarui. ${message}`)
+            return
           }
+          setEvidencePhotos([])
         }
       } else if (documentMode === 'copy') {
         generatedDocument = await axios.post(
@@ -1184,7 +1201,7 @@ function App() {
         setNotice('Dokumen berhasil dibuat. Periksa isi Excel sebelum melanjutkan.')
       } else {
         const { data: preview } = await axios.get(
-          `${API_URL}/documents/${generatedDocument.data.id}/folder-preview`,
+          `${API_URL}/documents/${generatedDocument?.data.id ?? editingDocumentId}/folder-preview`,
         )
         setFolderPreview(preview)
         setDownloadedPreviewId(null)
@@ -1197,15 +1214,16 @@ function App() {
         setDialog('folder-workflow')
         setNotice(
           documentMode === 'edit'
-            ? photoUploadError
-              ? `Excel berhasil diperbarui, tetapi foto tambahan gagal disimpan: ${photoUploadError}`
-              : 'Perubahan berhasil disimpan. Periksa dokumen sebelum mengirim email.'
+            ? 'Perubahan berhasil disimpan. Periksa dokumen sebelum mengirim email.'
             : 'Salinan berhasil dibuat. Periksa dokumen sebelum mengirim email.',
         )
       }
     } catch (error) {
       console.error('Unable to generate document', error)
-      setNotice(error.response?.data?.detail || 'Dokumen gagal dibuat. Silakan coba lagi.')
+      const detail = error.response?.data?.detail
+      setDocumentSaveError(typeof detail === 'string' ? detail
+        : error.response?.status === 413 ? 'Server menolak ukuran kiriman foto.'
+        : 'Proses penyimpanan atau pemuatan pratinjau gagal. Periksa daftar dokumen sebelum mencoba lagi.')
     } finally {
       setSaving(false)
     }
@@ -1341,6 +1359,7 @@ function App() {
   }
 
   const appendEvidencePhotos = (files) => {
+    setDocumentSaveError('')
     setEvidencePhotos((current) => {
       const selected = new Set(
         current.map(({ file }) => `${file.name}:${file.size}:${file.lastModified}`),
@@ -1379,6 +1398,10 @@ function App() {
       setFormFields(data.fields)
       setCustomFields(data.custom_fields || [])
       setItemRows(data.items.length ? data.items : [{}])
+      setSavedDocumentForm(JSON.stringify([
+        data.name, data.fields, data.custom_fields || [], data.items.length ? data.items : [{}],
+      ]))
+      setDocumentSaveError('')
       setDialog('new-document')
     } catch (error) {
       console.error(`Unable to ${mode} generated document`, error)
@@ -1497,19 +1520,15 @@ function App() {
       return
     }
 
-    window.open(gmailUrl.toString(), '_blank', 'noopener,noreferrer')
-    if (downloadedPreviewId !== folderPreview.id) {
-      downloadFolderPreviewFile()
-    }
-    setDialog(null)
-    setNotice(
-      folderPreview.folder_name
-        ? `Draft Gmail dibuka dan ZIP "${folderPreview.folder_name}.zip" disiapkan. Lampirkan ZIP tersebut sebelum mengirim.`
-        : `Draft Gmail dibuka dan Excel "${folderPreview.document_name}.xlsx" disiapkan. Lampirkan Excel tersebut sebelum mengirim.`,
-    )
+    setFolderWorkflowError('')
+    downloadFolderPreviewFile()
+    const draftUrl = gmailUrl.toString()
+    window.open(draftUrl, '_blank', 'noopener,noreferrer')
+    setGmailDraftUrl(draftUrl)
   }
 
   const continueToEmail = () => {
+    setGmailDraftUrl('')
     const applicationKey = `${folderPreview?.id}:${matchedEmailTemplate?.id || 'no-template'}`
     if (emailTemplateAppliedKey !== applicationKey) {
       if (matchedEmailTemplate) {
@@ -2468,7 +2487,11 @@ function App() {
           onClose={() => setDialog(null)}
           wide
         >
-          <form onSubmit={generateDocument} className="space-y-4">
+          <form
+            onSubmit={generateDocument}
+            onInvalidCapture={() => setDocumentSaveError('Periksa kolom yang ditandai sebelum menyimpan.')}
+            className="space-y-4"
+          >
             {documentMode === 'create' ? (
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3005,9 +3028,13 @@ function App() {
                 </section>
               </>
             )}
+            {documentSaveError && (
+              <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{documentSaveError}</p>
+            )}
             <ModalActions
               onCancel={() => setDialog(null)}
               saving={saving}
+              formNoValidate={Boolean(savePhotosOnly)}
               submitLabel={
                 documentMode === 'edit' ? 'Simpan perubahan' : documentMode === 'copy' ? 'Buat salinan' : 'Generate'
               }
@@ -3164,19 +3191,22 @@ function App() {
           ) : (
             <form onSubmit={openFolderEmailDraft} className="space-y-4">
               <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
-                Anda bisa mengunduh {folderPreview.folder_name ? (
-                  <>ZIP <strong>{folderPreview.folder_name}.zip</strong></>
-                ) : (
-                  <>Excel <strong>{folderPreview.document_name}.xlsx</strong></>
-                )} dulu untuk diperiksa, lalu kembali ke sini untuk menyiapkan email. Jika langsung
-                membuka Gmail, file akan diunduh otomatis bila belum diunduh. Lampirkan file dari
-                folder Downloads secara manual karena browser tidak mengizinkan aplikasi
-                menambahkan lampiran langsung ke Gmail. Penerima, subjek, dan isi email akan
-                disiapkan untuk akun Google yang sedang aktif.
+                Klik <strong>Unduh dan buka Gmail</strong> untuk mengunduh
+                {folderPreview.folder_name ? ' ZIP berisi Excel dan foto' : ' file Excel'}
+                {' '}dan membuka draft. Seret file dari folder <strong>Downloads</strong> ke area
+                tulis email, atau pilih file lewat ikon penjepit kertas di Gmail.
               </p>
               {downloadedPreviewId === folderPreview.id && (
                 <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
-                  Unduhan dimulai. Periksa file, lalu kembali ke sini untuk membuka email.
+                  Cek daftar unduhan browser untuk mengambil file lampiran.
+                  {gmailDraftUrl && (
+                    <>
+                      {' '}Jika tab Gmail belum terbuka,{' '}
+                      <a href={gmailDraftUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+                        buka draft Gmail
+                      </a>.
+                    </>
+                  )}
                 </p>
               )}
               {folderWorkflowError && (
@@ -3274,7 +3304,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
                   >
                     <Download size={15} />
-                    Unduh dulu untuk cek
+                    Unduh saja
                   </button>
                   <button
                     type="submit"
@@ -3286,7 +3316,7 @@ function App() {
                     className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                   >
                     <Send size={15} />
-                    Buka Gmail untuk mengirim
+                    Unduh dan buka Gmail
                   </button>
                 </div>
               </div>
