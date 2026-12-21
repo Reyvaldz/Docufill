@@ -67,7 +67,7 @@ dictConfig(
 app = FastAPI(title='DocuFill API', version='1.0.0')
 app.include_router(it_reporting_router)
 logger = logging.getLogger(__name__)
-MAX_FOLDER_PHOTOS = 10
+MAX_FOLDER_PHOTOS = 30
 MAX_FOLDER_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_FOLDER_PHOTOS_TOTAL_BYTES = 30 * 1024 * 1024
 app.add_middleware(
