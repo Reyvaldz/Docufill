@@ -1118,6 +1118,17 @@ async def add_document_photos(
     }
 
 
+def _archive_component(value: str, fallback: str, max_bytes: int) -> str:
+    # Keep each ZIP path segment portable across Windows extractors.
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]+', '_', value).strip(' .')
+    name = name.encode('utf-8')[:max_bytes].decode('utf-8', errors='ignore').rstrip(' .')
+    if not name:
+        return fallback
+    if re.fullmatch(r'con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]', name.split('.')[0].rstrip(), re.I):
+        return '_' + name
+    return name
+
+
 def _document_folder_archive(document: DocumentRecord) -> bytes:
     if not document.folder_name:
         raise HTTPException(status_code=404, detail='Folder dokumen tidak ditemukan.')
@@ -1134,14 +1145,25 @@ def _document_folder_archive(document: DocumentRecord) -> bytes:
         raise HTTPException(status_code=404, detail='File Excel tidak ditemukan.')
 
     archive_buffer = BytesIO()
-    archive_root = document.folder_name
+    archive_root = _archive_component(document.folder_name, 'Dokumen', 40)
+    workbook_stem = re.sub(r'\.xlsx$', '', document.name, flags=re.I)
+    workbook_name = _archive_component(workbook_stem, 'Dokumen', 72) + '.xlsx'
+    used_names = {workbook_name.casefold()}
     with ZipFile(archive_buffer, 'w', ZIP_DEFLATED) as archive:
-        archive.write(workbook_path, f'{archive_root}/{document.name}.xlsx')
+        archive.write(workbook_path, f'{archive_root}/{workbook_name}')
         photo_directory = (GENERATED_DIR / f'document-{document.id}').resolve()
         if photo_directory.is_relative_to(GENERATED_DIR.resolve()) and photo_directory.is_dir():
-            for photo_path in photo_directory.iterdir():
+            for photo_path in sorted(photo_directory.iterdir()):
                 if photo_path.is_file():
-                    archive.write(photo_path, f'{archive_root}/{photo_path.name}')
+                    stem = _archive_component(photo_path.stem, 'Foto', 72)
+                    extension = photo_path.suffix.lower()
+                    photo_name = stem + extension
+                    counter = 2
+                    while photo_name.casefold() in used_names:
+                        photo_name = f'{stem} ({counter}){extension}'
+                        counter += 1
+                    archive.write(photo_path, f'{archive_root}/{photo_name}')
+                    used_names.add(photo_name.casefold())
     return archive_buffer.getvalue()
 
 
@@ -1151,7 +1173,7 @@ def download_document_folder(document_id: int, db: Session = Depends(get_db)) ->
     if not document:
         raise HTTPException(status_code=404, detail='Folder dokumen tidak ditemukan.')
     archive = _document_folder_archive(document)
-    filename = f'{quote(document.folder_name, safe="")}.zip'
+    filename = f'{quote(_archive_component(document.folder_name, "Dokumen", 40), safe="")}.zip'
     return Response(
         content=archive,
         media_type='application/zip',

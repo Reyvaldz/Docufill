@@ -57,7 +57,7 @@ def test_word_upload_mapping_photo_render_and_owner_isolation():
             payload = {'fields': {'report_title': 'Laporan & temuan'}, 'groups': {
                 'findings': [{'name': 'Perangkat A', 'photo_1': 0}, {'name': 'Perangkat B'}],
             }}
-            photos = [UploadFile(filename='dummy.png', file=image)]
+            photos = [UploadFile(filename='Foto Ruang Server.png', file=image)]
             response = generate_word(template_id, 'owner', db, json.dumps(payload), photos)
             document = Document(BytesIO(response.body))
             text = [paragraph.text for paragraph in document.paragraphs]
@@ -65,6 +65,9 @@ def test_word_upload_mapping_photo_render_and_owner_isolation():
             assert '2. Perangkat B' in text
             assert document.sections[0].footer.paragraphs[0].text == 'Laporan & temuan'
             assert len(document.inline_shapes) == 1
+            drawing = document.inline_shapes[0]._inline
+            assert drawing.docPr.get('name') == 'Foto Ruang Server.png'
+            assert drawing.graphic.graphicData.pic.nvPicPr.cNvPr.get('name') == 'Foto Ruang Server.png'
 
             master['fields'][0]['hidden'] = True
             master['groups'][0]['fields'][0]['hidden'] = True

@@ -245,7 +245,7 @@ def generate_word(template_id: str, owner: Owner, db: Db,
         total += len(data)
         if len(data) > MAX_PHOTO_BYTES or total > MAX_PHOTOS_BYTES:
             raise HTTPException(413, 'Batas foto 3 MiB per file dan 9 MiB total.')
-        files.append(data)
+        files.append((data, photo.filename or ''))
     try:
         body = json.loads(payload)
         if not isinstance(body, dict) or not isinstance(body.get('groups', {}), dict):

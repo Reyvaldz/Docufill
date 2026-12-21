@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 export function Modal({ title, onClose, children, wide = false }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+      className="workspace-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -20,7 +20,7 @@ export function Modal({ title, onClose, children, wide = false }) {
           <h2 id="modal-title" className="text-xl font-semibold text-slate-900">
             {title}
           </h2>
-          <button type="button" onClick={onClose} aria-label="Close dialog">
+          <button type="button" onClick={onClose} aria-label="Tutup dialog">
             <X size={20} />
           </button>
         </div>
@@ -52,14 +52,14 @@ export function ModalActions({ onCancel, saving, submitLabel, disabled = false }
         onClick={onCancel}
         className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
       >
-        Cancel
+        Batal
       </button>
       <button
         type="submit"
         disabled={saving || disabled}
         className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
       >
-        {saving ? 'Please wait…' : submitLabel}
+        {saving ? 'Mohon tunggu…' : submitLabel}
       </button>
     </div>
   )

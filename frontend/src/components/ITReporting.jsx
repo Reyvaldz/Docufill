@@ -56,12 +56,13 @@ function FieldMapping({ field, onChange }) {
 function PhotoField({ value, onChange, label, required }) {
   const preview = useRef(null)
   const [error, setError] = useState('')
+  const file = value?.file
   useEffect(() => {
-    if (!value) return undefined
-    const url = URL.createObjectURL(value)
+    if (!file) return undefined
+    const url = URL.createObjectURL(file)
     preview.current.src = url
     return () => URL.revokeObjectURL(url)
-  }, [value])
+  }, [file])
   const select = (file) => {
     if (!file) return
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 3 * 1024 * 1024) {
@@ -69,7 +70,9 @@ function PhotoField({ value, onChange, label, required }) {
       return
     }
     setError('')
-    onChange(file)
+    const dot = file.name.lastIndexOf('.')
+    const extension = dot > 0 ? file.name.slice(dot) : ''
+    onChange({ file, extension, name: extension ? file.name.slice(0, dot) : file.name })
   }
   return (
     <div className="rounded-lg border border-dashed border-slate-300 p-3"
@@ -82,9 +85,18 @@ function PhotoField({ value, onChange, label, required }) {
       </label>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
       {value && (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <img ref={preview} alt={label} className="h-24 max-w-full rounded-lg object-contain" />
-          <button type="button" className="text-sm font-medium text-red-700" onClick={() => onChange(null)}>Hapus foto</button>
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <img ref={preview} alt={label} className="h-24 max-w-full rounded-lg object-contain" />
+            <button type="button" className="text-sm font-medium text-red-700" onClick={() => onChange(null)}>Hapus foto</button>
+          </div>
+          <label className="block text-sm font-medium text-slate-700">Nama foto
+            <span className="flex items-center gap-2">
+              <input type="text" className={fieldClass} value={value.name} maxLength={120}
+                onChange={(event) => onChange({ ...value, name: event.target.value })} />
+              {value.extension && <span className="shrink-0 text-slate-500">{value.extension}</span>}
+            </span>
+          </label>
         </div>
       )}
     </div>
@@ -244,7 +256,7 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
       const encode = (data) => Object.fromEntries(Object.entries(data)
         .filter(([, value]) => value !== skippedField)
         .map(([key, value]) => {
-          if (!(value instanceof File)) return [key, value]
+          if (!(value?.file instanceof File)) return [key, value]
           photos.push(value)
           return [key, photos.length - 1]
         }))
@@ -254,7 +266,10 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
       }
       const form = new FormData()
       form.append('payload', JSON.stringify(payload))
-      photos.forEach((photo) => form.append('photos', photo))
+      photos.forEach(({ file, name, extension }) => {
+        const stem = name.replace(/[<>:"/\\|?*]/g, '_').trim().replace(/[. ]+$/, '')
+        form.append('photos', file, stem ? stem + extension : file.name)
+      })
       const result = await request('/templates/' + master.id + '/generate', {
         method: 'post', data: form, responseType: 'blob',
       })
