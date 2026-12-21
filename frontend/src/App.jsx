@@ -36,6 +36,7 @@ import {
 } from './utils/documentHelpers.js'
 
 const API_URL = import.meta.env.VITE_API_URL || '/api'
+const MAX_FOLDER_PHOTOS = 30
 const apiAssetUrl = (path) => `${API_URL.replace(/\/api\/?$/, '')}${path}`
 
 function getSpreadsheetFieldOptions(field, analysis, values) {
@@ -1012,8 +1013,8 @@ function App() {
         documentMode === 'edit'
           ? editingFolderPhotos.reduce((total, photo) => total + photo.size, 0)
           : 0
-      if (currentPhotoCount + evidencePhotos.length > 10) {
-        setDocumentSaveError('Maksimal 10 foto untuk setiap folder.')
+      if (currentPhotoCount + evidencePhotos.length > MAX_FOLDER_PHOTOS) {
+        setDocumentSaveError(`Maksimal ${MAX_FOLDER_PHOTOS} foto untuk setiap folder.`)
         return
       }
       if (evidencePhotos.some((photo) => photo.file.size > 8 * 1024 * 1024)) {
@@ -2558,7 +2559,7 @@ function App() {
                   <h3 className="font-semibold text-slate-900">Foto folder</h3>
                   <p className="mt-1 text-xs text-slate-600">
                     Sudah ada {editingFolderPhotos.length} foto. Tambahkan beberapa foto sekaligus;
-                    maksimal 10 foto per folder.
+                    maksimal {MAX_FOLDER_PHOTOS} foto per folder.
                   </p>
                 </div>
                 {editingFolderPhotos.length > 0 && (
@@ -2600,7 +2601,7 @@ function App() {
                     </p>
                   )}
                   <p className="text-xs text-slate-500">
-                    Maksimal 10 foto per folder, 8 MB per foto dan total 30 MB.
+                    Maksimal {MAX_FOLDER_PHOTOS} foto per folder, 8 MB per foto dan total 30 MB.
                   </p>
                 </div>
               </section>
@@ -2673,7 +2674,7 @@ function App() {
                         <EvidencePhotoList photos={evidencePhotos} setPhotos={setEvidencePhotos} />
                       ) : (
                         <p className="text-xs text-slate-500">
-                          Maksimal 10 foto, 8 MB per foto dan total 30 MB. Foto tersimpan di DocuFill.
+                          Maksimal {MAX_FOLDER_PHOTOS} foto, 8 MB per foto dan total 30 MB. Foto tersimpan di DocuFill.
                         </p>
                       )}
                     </section>
