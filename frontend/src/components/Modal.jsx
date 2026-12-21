@@ -44,7 +44,7 @@ export function FormField({ name, label, type = 'text', required = false }) {
   )
 }
 
-export function ModalActions({ onCancel, saving, submitLabel, disabled = false }) {
+export function ModalActions({ onCancel, saving, submitLabel, disabled = false, formNoValidate = false }) {
   return (
     <div className="flex justify-end gap-3 pt-2">
       <button
@@ -56,6 +56,7 @@ export function ModalActions({ onCancel, saving, submitLabel, disabled = false }
       </button>
       <button
         type="submit"
+        formNoValidate={formNoValidate}
         disabled={saving || disabled}
         className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
       >

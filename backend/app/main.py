@@ -1145,16 +1145,15 @@ def _document_folder_archive(document: DocumentRecord) -> bytes:
         raise HTTPException(status_code=404, detail='File Excel tidak ditemukan.')
 
     archive_buffer = BytesIO()
-    archive_root = _archive_component(document.folder_name, 'Dokumen', 40)
     workbook_stem = re.sub(r'\.xlsx$', '', document.name, flags=re.I)
     workbook_name = _archive_component(workbook_stem, 'Dokumen', 72) + '.xlsx'
     used_names = {workbook_name.casefold()}
     with ZipFile(archive_buffer, 'w', ZIP_DEFLATED) as archive:
-        archive.write(workbook_path, f'{archive_root}/{workbook_name}')
+        archive.write(workbook_path, workbook_name)
         photo_directory = (GENERATED_DIR / f'document-{document.id}').resolve()
         if photo_directory.is_relative_to(GENERATED_DIR.resolve()) and photo_directory.is_dir():
             for photo_path in sorted(photo_directory.iterdir()):
-                if photo_path.is_file():
+                if photo_path.is_file() and photo_path.suffix.lower() in {'.jpg', '.jpeg', '.png', '.webp'}:
                     stem = _archive_component(photo_path.stem, 'Foto', 72)
                     extension = photo_path.suffix.lower()
                     photo_name = stem + extension
@@ -1162,7 +1161,7 @@ def _document_folder_archive(document: DocumentRecord) -> bytes:
                     while photo_name.casefold() in used_names:
                         photo_name = f'{stem} ({counter}){extension}'
                         counter += 1
-                    archive.write(photo_path, f'{archive_root}/{photo_name}')
+                    archive.write(photo_path, photo_name)
                     used_names.add(photo_name.casefold())
     return archive_buffer.getvalue()
 
