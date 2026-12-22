@@ -179,6 +179,11 @@ def inspect_template(content):
                     if key in RESERVED_KEYS:
                         raise ValueError('Nama placeholder dicadangkan.')
                     label = cell_label(paragraph, key)
+                    if not label:
+                        # Use a visible label on a simple label/value line, including split runs.
+                        inline = re.fullmatch(r'([^:{}]{1,100}):\s*' + re.escape(token), text)
+                        if inline and not key.startswith(('photo_', 'caption_')):
+                            label = inline[1].strip()
                     if key not in target:
                         target[key] = field_definition(key, section, label)
                     elif label and target[key]['label'] == field_definition(key, section, '')['label']:

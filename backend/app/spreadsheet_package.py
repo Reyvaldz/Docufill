@@ -13,6 +13,8 @@ from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl import load_workbook
 from openpyxl.utils.datetime import to_excel
 
+from .workbook_links import validate_workbook_links
+
 logger = logging.getLogger(__name__)
 MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -41,6 +43,14 @@ def write_spreadsheet_package(
         workbook_rels = etree.fromstring(
             source.read('xl/_rels/workbook.xml.rels')
         )
+        if validate_workbook_links(source, workbook_root, workbook_rels):
+            properties = workbook_root.find(f'{{{MAIN_NS}}}workbookPr')
+            if properties is None:
+                properties = etree.Element(f'{{{MAIN_NS}}}workbookPr')
+                leading = {f'{{{MAIN_NS}}}fileVersion', f'{{{MAIN_NS}}}fileSharing'}
+                index = next((i for i, element in enumerate(workbook_root) if element.tag not in leading), len(workbook_root))
+                workbook_root.insert(index, properties)
+            properties.set('updateLinks', 'never')
         sheet_parts = _worksheet_parts(workbook_root, workbook_rels)
         vml_parts = _vml_part_sheets(source, sheet_parts)
         control_property_updates = _control_property_updates(

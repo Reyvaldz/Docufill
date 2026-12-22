@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import axios from 'axios'
 import {
   ArrowUpRight,
@@ -25,6 +25,7 @@ import {
 import BrandLogo from './components/BrandLogo.jsx'
 import DocumentTable from './components/DocumentTable.jsx'
 import { FormField, Modal, ModalActions } from './components/Modal.jsx'
+import { useRevealAdded } from './components/useRevealAdded.js'
 import ITReporting from './components/ITReporting.jsx'
 import { requestWord, saveDownload } from './utils/wordTemplates.js'
 import TemplateTabs from './components/TemplateTabs.jsx'
@@ -148,6 +149,42 @@ function getWallpaperTextColor(image) {
   return luminance / (pixels.length / 4) < 145 ? '#f8fafc' : '#0f172a'
 }
 
+const templateAnswerLabels = {
+  text: 'Teks', number: 'Angka', date: 'Tanggal', select: 'Dropdown',
+  checkbox: 'Kotak centang', sequence: 'Nomor otomatis',
+}
+
+function hasAnswerChoices(type) {
+  return type === 'select' || type === 'checkbox'
+}
+
+function TemplateFieldCard({ field, type, cell, options, addedKey, children }) {
+  return (
+    <details name="template-field-editor" className="template-field-card">
+      <summary>
+        <span>
+          <strong>{field.label || 'Isian baru'}</strong>
+          <span className="template-field-meta">
+            {templateAnswerLabels[type] || 'Otomatis'}
+            {cell && <> · Sel {cell}</>}
+            {hasAnswerChoices(type) && <> · {(options ?? []).filter((value) => value.trim()).length} pilihan</>}
+          </span>
+        </span>
+        <ChevronDown size={18} aria-hidden="true" />
+      </summary>
+      <div data-added-key={addedKey} className="template-field-body space-y-3">{children}</div>
+    </details>
+  )
+}
+
+function revealInvalidTemplateField(event) {
+  const firstInvalid = event.currentTarget.querySelector('input:invalid, select:invalid, textarea:invalid')
+  if (event.target !== firstInvalid) return
+  for (let details = firstInvalid.closest('details'); details; details = details.parentElement.closest('details')) {
+    details.open = true
+  }
+}
+
 function FieldOptionsEditor({
   label,
   inputType,
@@ -158,6 +195,8 @@ function FieldOptionsEditor({
   currentTemplateOptions = {},
 }) {
   const fieldOptions = options ?? []
+  const revealOption = useRevealAdded()
+  const optionListId = useId()
   const [sourceTemplateId, setSourceTemplateId] = useState('')
   const [sourceAnalysis, setSourceAnalysis] = useState(null)
   const [selectedSourceKey, setSelectedSourceKey] = useState('')
@@ -206,14 +245,14 @@ function FieldOptionsEditor({
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
       <p className="text-xs font-medium text-slate-700">
-        Opsi untuk {label || 'isian baru'}
+        Pilihan jawaban
       </p>
       {fieldOptions.map((option, index) => (
-        <div key={index} className="flex items-center gap-2">
+        <div key={index} data-added-key={`${optionListId}-option-${index}`} className="flex items-center gap-2">
           <input
             value={option}
             maxLength={200}
-            aria-label={`Opsi ${index + 1} untuk ${label || 'isian baru'}`}
+            aria-label={`Pilihan ${index + 1} untuk ${label || 'isian baru'}`}
             onChange={(event) =>
               onChange(
                 fieldOptions.map((currentOption, optionIndex) =>
@@ -221,12 +260,12 @@ function FieldOptionsEditor({
                 ),
               )
             }
-            placeholder={`Opsi ${index + 1}`}
+            placeholder={`Pilihan ${index + 1}`}
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
           <button
             type="button"
-            aria-label={`Hapus opsi ${index + 1} untuk ${label || 'isian baru'}`}
+            aria-label={`Hapus pilihan ${index + 1} untuk ${label || 'isian baru'}`}
             onClick={() =>
               onChange(fieldOptions.filter((_, optionIndex) => optionIndex !== index))
             }
@@ -236,42 +275,49 @@ function FieldOptionsEditor({
           </button>
         </div>
       ))}
-      <label className="block text-xs font-medium text-slate-700">
-        Opsi massal (satu opsi per baris)
-        <textarea
-          rows={4}
-          value={bulkOptions}
-          onChange={(event) => setBulkOptions(event.target.value)}
-          onBlur={() => {
-            const uniqueOptions = []
-            const seen = new Set()
-            for (const rawOption of bulkOptions.split(/\r?\n/)) {
-              const option = rawOption.trim()
-              const normalized = option.toLocaleLowerCase()
-              if (option && !seen.has(normalized)) {
-                uniqueOptions.push(option)
-                seen.add(normalized)
-              }
-            }
-            onChange(uniqueOptions.slice(0, 100))
-          }}
-          aria-label={`Opsi massal untuk ${label || 'isian baru'}`}
-          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        />
-      </label>
       <button
         type="button"
         disabled={fieldOptions.length >= 100}
-        onClick={() => onChange([...fieldOptions, ''])}
+        onClick={(event) => {
+          revealOption(event, `${optionListId}-option-${fieldOptions.length}`)
+          onChange([...fieldOptions, ''])
+        }}
         className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-xs font-medium text-brand-700 disabled:opacity-50"
       >
         <Plus size={14} />
-        Tambah opsi
+        Tambah pilihan
       </button>
+      <details className="template-advanced">
+        <summary>Tambahkan banyak pilihan sekaligus</summary>
+        <label className="block text-xs font-medium text-slate-700">
+          Satu pilihan per baris
+          <textarea
+            rows={4}
+            value={bulkOptions}
+            onChange={(event) => setBulkOptions(event.target.value)}
+            onBlur={() => {
+              const uniqueOptions = []
+              const seen = new Set()
+              for (const rawOption of bulkOptions.split(/\r?\n/)) {
+                const option = rawOption.trim()
+                const normalized = option.toLocaleLowerCase()
+                if (option && !seen.has(normalized)) {
+                  uniqueOptions.push(option)
+                  seen.add(normalized)
+                }
+              }
+              onChange(uniqueOptions.slice(0, 100))
+            }}
+            aria-label={`Pilihan massal untuk ${label || 'isian baru'}`}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </label>
+      </details>
       {templates.length > 0 && (
-        <div className="space-y-2 border-t border-slate-200 pt-3">
+        <details className="template-advanced space-y-2">
+          <summary>Salin pilihan dari isian lain</summary>
           <label className="block text-xs font-medium text-slate-700">
-            Salin opsi dari template atau field lain
+            Template sumber
             <select
               value={sourceTemplateId}
               onChange={(event) => loadSourceTemplate(event.target.value)}
@@ -321,7 +367,7 @@ function FieldOptionsEditor({
           {sourceAnalysis && !copyableSourceFields.length && !loadingSource && (
             <p className="text-xs text-slate-500">Template ini belum memiliki field dropdown.</p>
           )}
-        </div>
+        </details>
       )}
       <p className="text-xs text-slate-500">
         {fieldOptions.length
@@ -343,11 +389,15 @@ function appendPhotoUploads(formData, photos) {
   })
 }
 
+function evidencePhotoKey(file) {
+  return `${file.name}:${file.size}:${file.lastModified}`
+}
+
 function EvidencePhotoList({ photos, setPhotos }) {
   return (
     <ul className="space-y-2">
       {photos.map(({ file, name, extension }, index) => (
-        <li key={`${file.name}:${file.size}:${file.lastModified}`} className="flex items-end gap-2 text-xs text-slate-600">
+        <li key={evidencePhotoKey(file)} data-added-key={evidencePhotoKey(file)} className="flex items-end gap-2 text-xs text-slate-600">
           <label className="min-w-0 flex-1">
             Nama foto {index + 1}
             <span className="mt-1 flex items-center gap-1">
@@ -381,6 +431,7 @@ function EvidencePhotoList({ photos, setPhotos }) {
 }
 
 function App() {
+  const revealAdded = useRevealAdded()
   const [dashboard, setDashboard] = useState(defaultDashboard)
   const [templates, setTemplates] = useState([])
   const [wordTemplates, setWordTemplates] = useState([])
@@ -402,6 +453,8 @@ function App() {
   const [returnToTemplatePicker, setReturnToTemplatePicker] = useState(false)
   const [saving, setSaving] = useState(false)
   const [templateUploadError, setTemplateUploadError] = useState('')
+  const templateUploadRequest = useRef(null)
+  const [worksheetChoice, setWorksheetChoice] = useState(null)
   const [deletingTemplateId, setDeletingTemplateId] = useState(null)
   const [deletingDocumentId, setDeletingDocumentId] = useState(null)
   const [openingDocumentId, setOpeningDocumentId] = useState(null)
@@ -796,7 +849,8 @@ function App() {
     setDialog('new-document')
   }
 
-  const openTemplateFieldEditor = async (template) => {
+  const openTemplateFieldEditor = async (template, chooseWorksheet = false) => {
+    setWorksheetChoice(null)
     setEditingTemplateId(template.id)
     setTemplateCustomFields(template.custom_fields || [])
     setTemplateFieldOptions(template.field_options || {})
@@ -810,6 +864,7 @@ function App() {
       setTemplateCustomFields(data.custom_fields || [])
       setTemplateFieldOptions(data.field_options || template.field_options || {})
       setTemplateHiddenFields(data.hidden_fields || template.hidden_fields || [])
+      if (chooseWorksheet) setWorksheetChoice(data.sheet_name || '')
     } catch (error) {
       console.error('Unable to load template form settings', error)
       setTemplateAnalysisError(
@@ -820,10 +875,20 @@ function App() {
 
   const saveTemplateFields = async (event) => {
     event.preventDefault()
+    if (worksheetChoice !== null) {
+      if (worksheetChoice !== templateFieldAnalysis.sheet_name) {
+        const selected = templateFieldAnalysis.sheets.find((sheet) => sheet.sheet_name === worksheetChoice)
+        if (!selected) return
+        setTemplateFieldAnalysis((current) => ({ ...current, ...selected }))
+      }
+      setWorksheetChoice(null)
+      return
+    }
     setSaving(true)
     try {
       await axios.patch(`${API_URL}/templates/${editingTemplateId}`, {
         review_analysis: {
+          sheet_name: templateFieldAnalysis.sheet_name,
           fields: templateFieldAnalysis.fields.map(({ key, label, input_type, source }) => ({
             key,
             label,
@@ -978,7 +1043,11 @@ function App() {
       ]),
     ]
     const csv = rows
-      .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
+      .map((row) => row.map((value) => {
+        const text = String(value)
+        const escaped = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/u.test(text) ? "'" + text : text
+        return `"${escaped.replaceAll('"', '""')}"`
+      }).join(','))
       .join('\r\n')
     const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
@@ -1275,14 +1344,30 @@ function App() {
     }
   }
 
-  const openTemplateUpload = () => {
-    setReturnToTemplatePicker(false)
+  const resetTemplateUpload = () => {
+    if (templateUploadRequest.current) {
+      templateUploadRequest.current.abort()
+      templateUploadRequest.current = null
+      setSaving(false)
+    }
     setTemplateUploadError('')
+  }
+
+  const closeTemplateUpload = () => {
+    resetTemplateUpload()
+    setReturnToTemplatePicker(false)
+    setDialog(null)
+  }
+
+  const openTemplateUpload = (fromPicker = false) => {
+    resetTemplateUpload()
+    setReturnToTemplatePicker(fromPicker === true)
     setDialog('upload-template')
   }
 
   const uploadTemplate = async (event) => {
     event.preventDefault()
+    if (saving || templateUploadRequest.current) return
     setTemplateUploadError('')
     const formData = new FormData(event.currentTarget)
     const uploadedCategoryId = String(formData.get('category_id') || '')
@@ -1291,6 +1376,8 @@ function App() {
       setTemplateUploadError('Pilih file template Excel (.xlsx) atau Word (.docx).')
       return
     }
+    const request = new AbortController()
+    templateUploadRequest.current = request
     setSaving(true)
     try {
       if (filename.endsWith('.docx')) {
@@ -1300,7 +1387,8 @@ function App() {
           return
         }
         formData.set('category', category.name)
-        const { data } = await requestWord(API_URL, '/templates', { method: 'post', data: formData })
+        const { data } = await requestWord(API_URL, '/templates', { method: 'post', data: formData, signal: request.signal })
+        if (request.signal.aborted) return
         updateWordCatalog(data)
         if (returnToTemplatePicker) setSelectedCategoryId(uploadedCategoryId)
         else setSelectedTemplateDivisionId('all')
@@ -1308,7 +1396,8 @@ function App() {
         setDialog('map-word-template')
         return
       }
-      const { data } = await axios.post(`${API_URL}/templates`, formData)
+      const { data } = await axios.post(`${API_URL}/templates`, formData, { signal: request.signal })
+      if (request.signal.aborted) return
       setTemplates((current) => [
         data,
         ...current.filter((template) => template.id !== data.id),
@@ -1327,11 +1416,13 @@ function App() {
         refreshFailed = true
         console.error('Template was uploaded, but the dashboard refresh failed', error)
       }
-      if (data.analysis?.version === 2) {
+      if (request.signal.aborted) return
+      const chooseWorksheet = data.analysis?.workbook?.sheets?.length > 1 && Boolean(data.analysis?.sheets?.length)
+      if (chooseWorksheet || data.analysis?.version === 2) {
         if (returnToTemplatePicker && uploadedCategoryId) {
           setSelectedCategoryId(uploadedCategoryId)
         }
-        await openTemplateFieldEditor(data)
+        await openTemplateFieldEditor(data, chooseWorksheet)
       } else {
         setReturnToTemplatePicker(false)
         setDialog(null)
@@ -1342,14 +1433,18 @@ function App() {
           : 'Template berhasil diunggah.',
       )
     } catch (error) {
-      console.error('Unable to upload template', error)
+      if (request.signal.aborted || templateUploadRequest.current !== request) return
       const detail = error.response?.data?.detail
+      console.error('Unable to upload template', error)
       const fallback = error.response
         ? `Template gagal diunggah (HTTP ${error.response.status}).`
         : 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.'
       setTemplateUploadError(typeof detail === 'string' ? detail : fallback)
     } finally {
-      setSaving(false)
+      if (templateUploadRequest.current === request) {
+        templateUploadRequest.current = null
+        setSaving(false)
+      }
     }
   }
 
@@ -1359,14 +1454,17 @@ function App() {
     )
   }
 
-  const appendEvidencePhotos = (files) => {
+  const appendEvidencePhotos = (event) => {
+    const files = Array.from(event.currentTarget.files || [])
+    event.currentTarget.value = ''
     setDocumentSaveError('')
+    const selectedKeys = new Set(evidencePhotos.map(({ file }) => evidencePhotoKey(file)))
+    const firstNewFile = files.find((file) => !selectedKeys.has(evidencePhotoKey(file)))
+    if (firstNewFile) revealAdded(event, evidencePhotoKey(firstNewFile))
     setEvidencePhotos((current) => {
-      const selected = new Set(
-        current.map(({ file }) => `${file.name}:${file.size}:${file.lastModified}`),
-      )
+      const selected = new Set(current.map(({ file }) => evidencePhotoKey(file)))
       const additions = files.filter((photo) => {
-        const key = `${photo.name}:${photo.size}:${photo.lastModified}`
+        const key = evidencePhotoKey(photo)
         if (selected.has(key)) return false
         selected.add(key)
         return true
@@ -1698,6 +1796,7 @@ function App() {
               <div>
                 <h1
                   className="workspace-title"
+                  tabIndex={-1}
                   style={{ color: wallpaperTextColor, textShadow: wallpaperTextShadow }}
                 >
                   {pageTitles[activeSection]}
@@ -1844,7 +1943,7 @@ function App() {
                   </div>
                 ))}
               </section>
-              <section className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+              <section className="grid min-w-0 gap-6">
                 <div className="card">
                   <div className="mb-4 flex items-center justify-between gap-3">
                     <div>
@@ -1863,27 +1962,15 @@ function App() {
                       Lihat semua
                     </button>
                   </div>
-                  {dashboard.latest_documents?.length ? (
-                    <ul className="divide-y divide-slate-100">
-                      {dashboard.latest_documents.map((item) => (
-                        <li key={item.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-                          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                            <FileText size={17} />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-slate-800">{item.name}</p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              {item.template_name || item.category || 'Dokumen'} · {formatDate(item.created_at)}
-                            </p>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="py-5 text-sm text-slate-500">
-                      Riwayat dokumen yang dibuat akan muncul di sini.
-                    </p>
-                  )}
+                  <DocumentTable
+                    documents={dashboard.latest_documents || []}
+                    onDelete={deleteDocument}
+                    onEdit={(item) => openStoredDocument(item, 'edit')}
+                    onCopy={(item) => openStoredDocument(item, 'copy')}
+                    onPreviewFolder={openFolderReview}
+                    deletingDocumentId={deletingDocumentId}
+                    openingDocumentId={openingDocumentId}
+                  />
                 </div>
 
                 <div className="card">
@@ -2458,11 +2545,7 @@ function App() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setReturnToTemplatePicker(true)
-                    setTemplateUploadError('')
-                    setDialog('upload-template')
-                  }}
+                  onClick={() => openTemplateUpload(true)}
                   className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
                 >
                   <Plus size={16} />
@@ -2487,12 +2570,14 @@ function App() {
           }
           onClose={() => setDialog(null)}
           wide
+          fixedActions
         >
           <form
             onSubmit={generateDocument}
             onInvalidCapture={() => setDocumentSaveError('Periksa kolom yang ditandai sebelum menyimpan.')}
-            className="space-y-4"
+            className="workspace-fixed-form"
           >
+            <div className="workspace-dialog-scroll space-y-4">
             {documentMode === 'create' ? (
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2586,10 +2671,7 @@ function App() {
                       type="file"
                       accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                       multiple
-                      onChange={(event) => {
-                        appendEvidencePhotos(Array.from(event.target.files || []))
-                        event.target.value = ''
-                      }}
+                      onChange={appendEvidencePhotos}
                       className="sr-only"
                     />
                   </label>
@@ -2663,10 +2745,7 @@ function App() {
                           type="file"
                           accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                           multiple
-                          onChange={(event) => {
-                            appendEvidencePhotos(Array.from(event.target.files || []))
-                            event.target.value = ''
-                          }}
+                          onChange={appendEvidencePhotos}
                           className="sr-only"
                         />
                       </label>
@@ -2950,7 +3029,7 @@ function App() {
                   )}
                   {itemRows.map((item, rowIndex) => (
                     <div key={rowIndex} className="space-y-2">
-                      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                      <div role="group" aria-label={`Item ${rowIndex + 1}`} data-added-key={`excel-row-${rowIndex}`} tabIndex={-1} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                         <div className="flex items-center justify-between">
                           <p className="text-sm font-medium text-slate-700">Item {rowIndex + 1}</p>
                           {itemRows.length > 1 && (
@@ -3017,7 +3096,10 @@ function App() {
                             templateAnalysis.max_items != null &&
                             itemRows.length >= templateAnalysis.max_items
                           }
-                          onClick={() => setItemRows((current) => [...current, {}])}
+                          onClick={(event) => {
+                            revealAdded(event, `excel-row-${itemRows.length}`)
+                            setItemRows((current) => [...current, {}])
+                          }}
                           className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Plus size={15} />
@@ -3029,15 +3111,14 @@ function App() {
                 </section>
               </>
             )}
-            {documentSaveError && (
-              <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{documentSaveError}</p>
-            )}
+            </div>
             <ModalActions
               onCancel={() => setDialog(null)}
               saving={saving}
               formNoValidate={Boolean(savePhotosOnly)}
+              error={documentSaveError}
               submitLabel={
-                documentMode === 'edit' ? 'Simpan perubahan' : documentMode === 'copy' ? 'Buat salinan' : 'Generate'
+                documentMode === 'edit' ? 'Simpan perubahan' : documentMode === 'copy' ? 'Buat salinan' : 'Buat dokumen'
               }
             />
           </form>
@@ -3057,9 +3138,11 @@ function App() {
           }
           onClose={() => setDialog(null)}
           wide
+          fixedActions
         >
           {folderWorkflowStep === 'review' ? (
-            <div className="space-y-5">
+            <div className="workspace-fixed-form">
+              <div className="workspace-dialog-scroll space-y-5">
               <div className="rounded-xl bg-brand-50 p-4">
                 <p className="text-sm text-slate-600">
                   {folderPreview.folder_name ? 'Folder' : 'Dokumen'}
@@ -3153,7 +3236,7 @@ function App() {
                               className="h-48 w-full bg-slate-100 object-contain"
                             />
                           </a>
-                          <figcaption className="truncate px-3 py-2 text-xs text-slate-600">
+                          <figcaption className="break-words px-3 py-2 text-xs text-slate-600">
                             {photo.name}
                           </figcaption>
                         </figure>
@@ -3172,7 +3255,8 @@ function App() {
                   {folderWorkflowError}
                 </p>
               )}
-              <div className="flex flex-wrap justify-between gap-3 border-t border-slate-200 pt-4">
+              </div>
+              <div className="workspace-modal-actions flex flex-wrap justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setDialog('new-document')}
@@ -3190,7 +3274,8 @@ function App() {
               </div>
             </div>
           ) : (
-            <form onSubmit={openFolderEmailDraft} className="space-y-4">
+            <form onSubmit={openFolderEmailDraft} className="workspace-fixed-form">
+              <div className="workspace-dialog-scroll space-y-4">
               <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
                 Klik <strong>Unduh dan buka Gmail</strong> untuk mengunduh
                 {folderPreview.folder_name ? ' ZIP berisi Excel dan foto' : ' file Excel'}
@@ -3290,7 +3375,8 @@ function App() {
                   placeholder="Tulis pesan email di sini…"
                 />
               </label>
-              <div className="flex flex-wrap justify-between gap-3 border-t border-slate-200 pt-4">
+              </div>
+              <div className="workspace-modal-actions flex flex-wrap justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setFolderWorkflowStep('review')}
@@ -3451,16 +3537,14 @@ function App() {
       {dialog === 'upload-template' && (
         <Modal
           title="Tambah template"
-          onClose={() => {
-            setReturnToTemplatePicker(false)
-            setDialog(null)
-          }}
+          onClose={closeTemplateUpload}
         >
           <form onSubmit={uploadTemplate} className="space-y-5">
             {templateUploadError && (
               <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{templateUploadError}</p>
             )}
             <p className="text-sm text-slate-600">Pilih divisi dan file. Setelah mengunggah, Anda bisa meninjau kolom isian template.</p>
+            <fieldset disabled={saving} className="space-y-5">
             <section className="space-y-4 rounded-xl border border-slate-200 p-4">
               <h3 className="text-sm font-semibold text-slate-900">Informasi template</h3>
               <FormField name="name" label="Nama template" required />
@@ -3485,12 +3569,13 @@ function App() {
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault()
+                if (saving) return
                 if (event.dataTransfer.files.length !== 1) {
                   setTemplateUploadError('Tarik satu file template saja.')
                   return
                 }
                 event.currentTarget.querySelector('input[type=file]').files = event.dataTransfer.files
-                setTemplateUploadError('')
+                resetTemplateUpload()
               }}>
               <label className="block text-sm font-semibold text-slate-800">
                 <span className="mb-2 flex items-center gap-2"><UploadCloud size={20} aria-hidden="true" /> File template</span>
@@ -3498,7 +3583,7 @@ function App() {
                   name="file"
                   type="file"
                   accept=".xlsx,.docx"
-                  onChange={() => setTemplateUploadError('')}
+                  onChange={resetTemplateUpload}
                   required
                   className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                 />
@@ -3507,11 +3592,8 @@ function App() {
                 Pilih atau seret satu file Word (.docx) atau Excel (.xlsx) ke area ini.
               </p>
             </section>
-            <ModalActions
-              onCancel={() => setDialog(null)}
-              saving={saving}
-              submitLabel="Unggah dan lanjutkan"
-            />
+            </fieldset>
+            <ModalActions onCancel={closeTemplateUpload} saving={saving} submitLabel="Unggah dan lanjutkan" />
           </form>
         </Modal>
       )}
@@ -3527,26 +3609,52 @@ function App() {
             }
           }}
           wide
+          fixedActions
         >
-          <form onSubmit={saveTemplateFields} className="space-y-4">
-            {templateAnalysisError && (
-              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-                {templateAnalysisError}
-              </p>
-            )}
+          <form onSubmit={saveTemplateFields} onInvalidCapture={revealInvalidTemplateField} className="workspace-fixed-form">
+            <div className="workspace-dialog-scroll space-y-4">
             {!templateFieldAnalysis && !templateAnalysisError && (
               <p className="text-sm text-slate-500">Sedang membaca struktur template Excel…</p>
             )}
-            {templateFieldAnalysis && (
-              <>
-                <p className="text-sm text-slate-600">
-                  Cocokkan pratinjau form dengan sheet{' '}
-                  <strong>{templateFieldAnalysis.sheet_name}</strong>. Kalau ada bagian yang
-                  belum terwakili, tambahkan field di pengaturan template di bawah. Dokumen yang
-                  dibuat nanti akan memakai susunan ini.
+            {templateFieldAnalysis && worksheetChoice !== null && (
+              <section className="space-y-3">
+                <p id="worksheet-picker-label" className="text-sm font-semibold text-slate-800">
+                  Worksheet untuk pengisian
                 </p>
-                <section className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="font-semibold text-slate-900">Peta sheet workbook</h3>
+                <div role="group" aria-labelledby="worksheet-picker-label" className="worksheet-tabs">
+                  {templateFieldAnalysis.workbook.sheets.map((sheet) => (
+                      <button
+                        key={sheet.name}
+                        type="button"
+                        className="worksheet-tab"
+                        aria-pressed={worksheetChoice === sheet.name}
+                        onClick={() => setWorksheetChoice(sheet.name)}
+                        disabled={sheet.state !== 'visible' || !templateFieldAnalysis.sheets.some((candidate) => candidate.sheet_name === sheet.name)}
+                      >
+                        <FileText size={16} aria-hidden="true" />
+                        <span>{sheet.name}</span>
+                        {sheet.name === templateFieldAnalysis.sheet_name && (
+                          <span className="worksheet-badge">Disarankan</span>
+                        )}
+                      </button>
+                  ))}
+                </div>
+                <p className="text-sm text-slate-600">Pilih lembar yang akan diisi. Isian template diperiksa pada langkah berikutnya.</p>
+              </section>
+            )}
+            {templateFieldAnalysis && worksheetChoice === null && (
+              <>
+                {templateFieldAnalysis.diagnostics?.map((message) => (
+                  <p key={message} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    {message}
+                  </p>
+                ))}
+                <p className="text-sm text-slate-600">
+                  Periksa isian dari lembar <strong>{templateFieldAnalysis.sheet_name}</strong>.
+                  Buka isian yang ingin Anda ubah.
+                </p>
+                <details className="template-advanced">
+                  <summary>Pengaturan lanjutan · Struktur file Excel</summary>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     {(templateFieldAnalysis.workbook?.sheets || []).map((sheet) => {
                       const sheetAnalyses = (templateFieldAnalysis.sheets || []).filter(
@@ -3564,7 +3672,9 @@ function App() {
                         >
                           <strong>{sheet.name}</strong>
                           <span className="ml-2 text-xs text-slate-500">
-                            {sheet.state === 'hidden' ? 'Tersembunyi' : 'Terlihat'}
+                            {sheet.state !== 'visible' ? 'Tersembunyi'
+                              : sheet.name === templateFieldAnalysis.sheet_name ? 'Dipakai untuk pengisian'
+                              : sheetAnalyses.length ? 'Kandidat formulir' : 'Lembar pendukung'}
                           </span>
                           <p className="text-xs text-slate-600">
                             {sheetAnalyses.reduce(
@@ -3586,7 +3696,7 @@ function App() {
                       )
                     })}
                   </div>
-                </section>
+                </details>
                 {templateFieldAnalysis.unmapped_elements?.length > 0 && (
                   <section className="rounded-xl border border-amber-300 bg-amber-50 p-4">
                     <h3 className="font-semibold text-amber-900">
@@ -3605,11 +3715,7 @@ function App() {
                 )}
                 <section className="space-y-4 rounded-xl border border-brand-200 bg-brand-50/50 p-4">
                   <div>
-                    <h3 className="font-semibold text-slate-900">Pratinjau form dokumen</h3>
-                    <p className="text-xs text-slate-600">
-                      Periksa apakah informasi dan rincian ini sudah cocok dengan isi Excel.
-                      Pratinjau hanya contoh, tidak menyimpan data.
-                    </p>
+                    <h3 className="font-semibold text-slate-900">Isian yang ditemukan</h3>
                   </div>
                   {(templateFieldAnalysis.fields.length > 0 ||
                     templateCustomFields.length > 0) && (
@@ -3617,39 +3723,23 @@ function App() {
                       {templateFieldAnalysis.fields
                         .filter((field) => !templateHiddenFields.includes(field.key))
                         .map((field) => (
-                          <div key={field.key}>
-                            <div className="flex items-center justify-between gap-2">
-                              <input
-                                value={field.label}
-                                onChange={(event) =>
-                                  updateReviewedField(
-                                    'fields',
-                                    field.key,
-                                    'label',
-                                    event.target.value,
-                                  )
-                                }
-                                aria-label={`Nama field ${field.label}`}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                          <TemplateFieldCard key={field.key} field={field}
+                            type={field.source === 'form_control' || field.source === 'checkbox' ? 'checkbox' : (field.input_type || 'text')}
+                            cell={field.input_cell} options={templateFieldOptions[field.key] ?? field.options}
+                          >
+                            <label className="block text-sm font-medium text-slate-700">
+                              Nama field
+                              <input value={field.label}
+                                onChange={(event) => updateReviewedField('fields', field.key, 'label', event.target.value)}
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                               />
-                              {field.source === 'checkbox' ||
-                              field.source === 'form_control' ? (
-                                <span className="rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-600">
-                                  Kotak centang
-                                </span>
-                              ) : (
-                                <select
-                                  value={field.input_type || 'text'}
-                                  onChange={(event) =>
-                                    updateReviewedField(
-                                      'fields',
-                                      field.key,
-                                      'input_type',
-                                      event.target.value,
-                                    )
-                                  }
-                                  aria-label={`Jenis field ${field.label}`}
-                                  className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+                            </label>
+                            {field.source !== 'checkbox' && field.source !== 'form_control' && (
+                              <label className="block text-sm font-medium text-slate-700">
+                                Jenis jawaban
+                                <select value={field.input_type || 'text'}
+                                  onChange={(event) => updateReviewedField('fields', field.key, 'input_type', event.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                                 >
                                   <option value="text">Teks</option>
                                   <option value="date">Tanggal</option>
@@ -3657,120 +3747,28 @@ function App() {
                                   <option value="select">Dropdown</option>
                                   <option value="checkbox">Kotak centang</option>
                                 </select>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => removeTemplateField(field.key)}
-                                className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                              >
-                                <Trash2 size={14} />
-                                Hapus dari form
-                              </button>
-                            </div>
-                            <label className="block text-sm font-medium text-slate-700">
-                              {field.source === 'checkbox' ||
-                              field.input_type === 'checkbox' ? (
-                                <div className="mt-1 flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                                  {(templateFieldOptions[field.key] ?? field.options ?? []).map(
-                                    (option) => (
-                                      <span
-                                        key={option}
-                                        className="inline-flex items-center gap-2 text-sm text-slate-600"
-                                      >
-                                        <input type="checkbox" disabled />
-                                        {option}
-                                      </span>
-                                    ),
-                                  )}
-                                </div>
-                              ) : (templateFieldOptions[field.key] ?? field.options)?.length ? (
-                                <select
-                                  disabled
-                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
-                                >
-                                  <option>
-                                    {(templateFieldOptions[field.key] ?? field.options)[0]}
-                                  </option>
-                                </select>
-                              ) : (
-                                <input
-                                  type={field.input_type || 'text'}
-                                  disabled
-                                  placeholder={`Contoh isian (${field.input_cell})`}
-                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
-                                />
-                              )}
-                              <span className="mt-1 block text-xs font-normal text-slate-500">
-                                Sel {field.input_cell} · keyakinan {Math.round(field.confidence * 100)}%
-                              </span>
-                            </label>
-                            {field.source !== 'form_control' && (
-                              <FieldOptionsEditor
-                                label={field.label}
-                                inputType={field.input_type}
+                              </label>
+                            )}
+                            {field.source !== 'form_control' && (field.source === 'checkbox' || hasAnswerChoices(field.input_type)) && (
+                              <FieldOptionsEditor label={field.label} inputType={field.input_type}
                                 options={templateFieldOptions[field.key] ?? field.options}
-                                templates={spreadsheetTemplates}
-                                currentTemplateId={editingTemplateId}
+                                templates={spreadsheetTemplates} currentTemplateId={editingTemplateId}
                                 currentTemplateOptions={templateFieldOptions}
-                                onChange={(options) =>
-                                  setTemplateFieldOptions((current) => ({
-                                    ...current,
-                                    [field.key]: options,
-                                  }))
-                                }
+                                onChange={(options) => setTemplateFieldOptions((current) => ({ ...current, [field.key]: options }))}
                               />
                             )}
-                          </div>
+                            <details className="template-advanced">
+                              <summary>Pengaturan lanjutan</summary>
+                              <p className="text-sm text-slate-600">
+                                Alamat sel Excel {field.input_cell} · {field.confidence >= 0.85 ? 'Cocok dengan pola template' : 'Periksa alamat isian'}
+                              </p>
+                            </details>
+                            <button type="button" onClick={() => removeTemplateField(field.key)}
+                              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">
+                              <Trash2 size={15} aria-hidden="true" /> Hapus dari form
+                            </button>
+                          </TemplateFieldCard>
                         ))}
-                      {templateCustomFields.map((field) => (
-                        <label
-                          key={field.key}
-                          className="block text-sm font-medium text-slate-700"
-                        >
-                          {field.label || 'Field tambahan'}
-                          {field.input_type === 'checkbox' ? (
-                            <span className="mt-1 flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                              {(
-                                templateFieldOptions[field.key] ??
-                                field.options ??
-                                []
-                              ).map((option) => (
-                                <span
-                                  key={option}
-                                  className="inline-flex items-center gap-2 text-sm text-slate-600"
-                                >
-                                  <input type="checkbox" disabled />
-                                  {option}
-                                </span>
-                              ))}
-                            </span>
-                          ) : field.input_type === 'select' &&
-                            (templateFieldOptions[field.key] ?? field.options)?.length ? (
-                            <select
-                              disabled
-                              className="mt-1 w-full rounded-lg border border-brand-300 bg-white px-3 py-2 disabled:opacity-100"
-                            >
-                              <option>
-                                {(templateFieldOptions[field.key] ?? field.options)[0]}
-                              </option>
-                            </select>
-                          ) : (
-                            <input
-                              type={field.input_type || 'text'}
-                              disabled
-                              placeholder={
-                                field.cell
-                                  ? `Contoh isian (${field.cell})`
-                                  : 'Tentukan sel Excel di pengaturan'
-                              }
-                              className="mt-1 w-full rounded-lg border border-brand-300 bg-white px-3 py-2 disabled:opacity-100"
-                            />
-                          )}
-                          <span className="mt-1 block text-xs font-normal text-slate-500">
-                            Field tambahan{field.cell ? ` untuk sel ${field.cell}` : ''}
-                          </span>
-                        </label>
-                      ))}
                       {templateHiddenFields.length > 0 && (
                         <div className="space-y-2 border-t border-slate-200 pt-3">
                           <h4 className="text-sm font-semibold text-slate-800">
@@ -3800,93 +3798,42 @@ function App() {
                   {templateFieldAnalysis.headers.length > 0 && (
                     <div className="space-y-2">
                       <h4 className="text-sm font-semibold text-slate-800">Rincian item</h4>
-                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      <div className="space-y-2">
                         {templateFieldAnalysis.headers.map((header) => (
-                          <div
-                            key={header.key}
-                            className="block space-y-2 text-sm font-medium text-slate-700"
+                          <TemplateFieldCard key={header.key} field={header}
+                            type={header.editable ? (header.input_type || 'text') : header.input_type === 'sequence' ? 'sequence' : ''}
+                            cell={header.prototype_cell || header.cell} options={templateFieldOptions[header.key] ?? header.options}
                           >
-                            <input
-                              value={header.label}
-                              onChange={(event) =>
-                                updateReviewedField(
-                                  'headers',
-                                  header.key,
-                                  'label',
-                                  event.target.value,
-                                )
-                              }
-                              aria-label={`Nama kolom ${header.label}`}
-                              className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                            />
-                            {header.editable && (
-                              <select
-                                value={header.input_type || 'text'}
-                                onChange={(event) =>
-                                  updateReviewedField(
-                                    'headers',
-                                    header.key,
-                                    'input_type',
-                                    event.target.value,
-                                  )
-                                }
-                                aria-label={`Jenis kolom ${header.label}`}
-                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                              >
-                                <option value="text">Teks</option>
-                                <option value="date">Tanggal</option>
-                                <option value="number">Angka</option>
-                                <option value="select">Dropdown</option>
-                              </select>
-                            )}
-                            {header.editable &&
-                            (templateFieldOptions[header.key] ?? header.options)?.length ? (
-                              <select
-                                disabled
-                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
-                              >
-                                <option>
-                                  {(templateFieldOptions[header.key] ?? header.options)[0] ||
-                                    `Contoh (${header.cell})`}
-                                </option>
-                              </select>
-                            ) : (
-                              <input
-                                type={header.editable ? header.input_type || 'text' : 'text'}
-                                disabled
-                                placeholder={
-                                  header.input_type === 'sequence'
-                                    ? 'Nomor otomatis'
-                                    : header.editable
-                                      ? `Contoh isian (${header.cell})`
-                                      : 'Otomatis dari template'
-                                }
-                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
+                            <label className="block text-sm font-medium text-slate-700">
+                              Nama field
+                              <input value={header.label}
+                                onChange={(event) => updateReviewedField('headers', header.key, 'label', event.target.value)}
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                               />
-                            )}
-                            <span className="mt-1 block text-xs font-normal text-slate-500">
-                              Kolom Excel {header.cell}
-                              {!header.editable && header.input_type !== 'sequence'
-                                ? ' · otomatis'
-                                : ''}
-                            </span>
+                            </label>
                             {header.editable && (
-                              <FieldOptionsEditor
-                                label={header.label}
-                                inputType={header.input_type}
+                              <label className="block text-sm font-medium text-slate-700">
+                                Jenis jawaban
+                                <select value={header.input_type || 'text'}
+                                  onChange={(event) => updateReviewedField('headers', header.key, 'input_type', event.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                                >
+                                  <option value="text">Teks</option>
+                                  <option value="date">Tanggal</option>
+                                  <option value="number">Angka</option>
+                                  <option value="select">Dropdown</option>
+                                </select>
+                              </label>
+                            )}
+                            {header.editable && hasAnswerChoices(header.input_type) && (
+                              <FieldOptionsEditor label={header.label} inputType={header.input_type}
                                 options={templateFieldOptions[header.key] ?? header.options}
-                                templates={spreadsheetTemplates}
-                                currentTemplateId={editingTemplateId}
+                                templates={spreadsheetTemplates} currentTemplateId={editingTemplateId}
                                 currentTemplateOptions={templateFieldOptions}
-                                onChange={(options) =>
-                                  setTemplateFieldOptions((current) => ({
-                                    ...current,
-                                    [header.key]: options,
-                                  }))
-                                }
+                                onChange={(options) => setTemplateFieldOptions((current) => ({ ...current, [header.key]: options }))}
                               />
                             )}
-                          </div>
+                          </TemplateFieldCard>
                         ))}
                       </div>
                     </div>
@@ -3900,40 +3847,14 @@ function App() {
                     )}
                 </section>
                 <div>
-                  <h3 className="font-semibold text-slate-900">Field tambahan template</h3>
-                  <p className="text-xs text-slate-500">
-                    Tambahkan isian baru dengan judul, sel Excel tujuan, serta pilihan dropdown
-                    atau kotak pilihan buatan Anda sendiri.
-                  </p>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={templateCustomFields.length >= 40}
-                    onClick={() =>
-                      setTemplateCustomFields((current) => [
-                        ...current,
-                        {
-                          key: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-                          label: '',
-                          cell: '',
-                          input_type: 'text',
-                        },
-                      ])
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:opacity-50"
-                  >
-                    <Plus size={15} />
-                    Tambah isian
-                  </button>
+                  <h3 className="font-semibold text-slate-900">Isian tambahan</h3>
                 </div>
                 {templateCustomFields.map((field, index) => (
-                  <div
-                    key={field.key}
-                    className="grid gap-3 rounded-lg bg-slate-50 p-3"
+                  <TemplateFieldCard key={field.key} field={field} addedKey={field.key}
+                    type={field.input_type || 'text'} cell={field.cell} options={templateFieldOptions[field.key]}
                   >
                     <label className="text-sm font-medium text-slate-700">
-                      Judul isian
+                      Nama field
                       <input
                         required
                         value={field.label}
@@ -3949,42 +3870,7 @@ function App() {
                       />
                     </label>
                     <label className="text-sm font-medium text-slate-700">
-                      Sel Excel
-                      <input
-                        required
-                        value={field.cell}
-                        onChange={(event) =>
-                          setTemplateCustomFields((current) =>
-                            current.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? { ...item, cell: event.target.value.toUpperCase() }
-                                : item,
-                            ),
-                          )
-                        }
-                        placeholder="Contoh: E6"
-                        maxLength={8}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                      />
-                    </label>
-                    {['select', 'checkbox'].includes(field.input_type) && (
-                      <FieldOptionsEditor
-                        label={field.label}
-                        inputType={field.input_type}
-                        options={templateFieldOptions[field.key]}
-                        templates={spreadsheetTemplates}
-                        currentTemplateId={editingTemplateId}
-                        currentTemplateOptions={templateFieldOptions}
-                        onChange={(options) =>
-                          setTemplateFieldOptions((current) => ({
-                            ...current,
-                            [field.key]: options,
-                          }))
-                        }
-                      />
-                    )}
-                    <label className="text-sm font-medium text-slate-700">
-                      Jenis
+                      Jenis jawaban
                       <select
                         value={field.input_type || 'text'}
                         onChange={(event) => {
@@ -4012,6 +3898,44 @@ function App() {
                         <option value="checkbox">Kotak centang</option>
                       </select>
                     </label>
+                    {['select', 'checkbox'].includes(field.input_type) && (
+                      <FieldOptionsEditor
+                        label={field.label}
+                        inputType={field.input_type}
+                        options={templateFieldOptions[field.key]}
+                        templates={spreadsheetTemplates}
+                        currentTemplateId={editingTemplateId}
+                        currentTemplateOptions={templateFieldOptions}
+                        onChange={(options) =>
+                          setTemplateFieldOptions((current) => ({
+                            ...current,
+                            [field.key]: options,
+                          }))
+                        }
+                      />
+                    )}
+                    <details className="template-advanced">
+                      <summary>Pengaturan lanjutan</summary>
+                      <label className="text-sm font-medium text-slate-700">
+                        Alamat sel Excel
+                        <input
+                          required
+                          value={field.cell}
+                          onChange={(event) =>
+                            setTemplateCustomFields((current) =>
+                              current.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? { ...item, cell: event.target.value.toUpperCase() }
+                                  : item,
+                              ),
+                            )
+                          }
+                          placeholder="Contoh: E6"
+                          maxLength={8}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                        />
+                      </label>
+                    </details>
                     <button
                       type="button"
                       onClick={() => {
@@ -4028,11 +3952,26 @@ function App() {
                       className="self-end rounded-lg px-3 py-2 text-red-700 hover:bg-red-50"
                     >
                       <Trash2 size={16} />
+                      Hapus isian
                     </button>
-                  </div>
+                  </TemplateFieldCard>
                 ))}
+                <button
+                  type="button"
+                  disabled={templateCustomFields.length >= 40}
+                  onClick={(event) => {
+                    const key = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+                    revealAdded(event, key)
+                    setTemplateCustomFields((current) => [...current, { key, label: '', cell: '', input_type: 'text' }])
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:opacity-50"
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  Tambah isian
+                </button>
               </>
             )}
+            </div>
             <ModalActions
               onCancel={() => {
                 if (returnToTemplatePicker) {
@@ -4043,7 +3982,8 @@ function App() {
                 }
               }}
               saving={saving}
-              submitLabel="Simpan form template"
+              submitLabel={worksheetChoice === null ? 'Simpan form template' : 'Lanjut periksa isian'}
+              error={templateAnalysisError}
               disabled={!templateFieldAnalysis}
             />
           </form>

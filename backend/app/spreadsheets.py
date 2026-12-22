@@ -11,7 +11,7 @@ from lxml import etree
 from openpyxl.cell import Cell
 from openpyxl.cell.cell import MergedCell
 from openpyxl import load_workbook
-from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
+from openpyxl.utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from openpyxl.utils.datetime import to_excel
 from openpyxl.styles.numbers import is_date_format
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
@@ -153,6 +153,7 @@ def analyze_spreadsheet(
         primary = max(
             candidates,
             key=lambda item: (
+                _is_form_worksheet(item['sheet_name']),
                 len(item['fields']) * 100 + len(item['headers']),
                 item['sheet_name'] == workbook.active.title,
             ),
@@ -182,19 +183,24 @@ def analyze_spreadsheet(
 
 
 def _form_analysis_targets(workbook) -> list[tuple[Worksheet, int, int]]:
+    visible_sheets = [sheet for sheet in workbook.worksheets if sheet.sheet_state == 'visible']
     form_sheets = [
         worksheet
-        for worksheet in workbook.worksheets
+        for worksheet in visible_sheets
         if _is_form_worksheet(worksheet.title)
+    ]
+    alternate_forms = [
+        worksheet for worksheet in visible_sheets
+        if _normalized_section_title(worksheet.title) in {'input', 'pengajuan'}
     ]
     sections = [
         (worksheet, start, end)
-        for worksheet in workbook.worksheets
+        for worksheet in visible_sheets
         for start, end in _form_section_ranges(worksheet)
     ]
-    if form_sheets:
+    if form_sheets or (alternate_forms and not sections):
         targets = []
-        for worksheet in form_sheets:
+        for worksheet in [*form_sheets, *alternate_forms]:
             form_sections = _form_section_ranges(worksheet)
             targets.extend(
                 (worksheet, start, end)
@@ -205,9 +211,8 @@ def _form_analysis_targets(workbook) -> list[tuple[Worksheet, int, int]]:
         return sections
     return [
         (worksheet, 1, worksheet.max_row)
-        for worksheet in workbook.worksheets
-        if worksheet.sheet_state == 'visible'
-        and not _is_other_section_title(worksheet.title)
+        for worksheet in visible_sheets
+        if not _is_other_section_title(worksheet.title)
     ]
 
 
@@ -753,6 +758,27 @@ def _form_section_ranges(worksheet: Worksheet) -> list[tuple[int, int]]:
     return ranges
 
 
+def _input_column_hidden(worksheet: Worksheet, column: int) -> bool:
+    for key, dimension in worksheet.column_dimensions.items():
+        if dimension.hidden:
+            first = dimension.min or column_index_from_string(key)
+            if first <= column <= (dimension.max or first):
+                return True
+    return False
+
+
+def _input_slot_evidence(worksheet: Worksheet, cell: Cell, merged: str | None) -> bool:
+    return bool(
+        merged
+        or _validation_for_cell(worksheet, cell.coordinate)
+        or cell.number_format != 'General'
+        or cell.fill.patternType
+        or any(side and side.style for side in (
+            cell.border.left, cell.border.right, cell.border.top, cell.border.bottom,
+        ))
+    )
+
+
 def _analyze_worksheet(
     workbook,
     worksheet: Worksheet,
@@ -956,7 +982,10 @@ def _analyze_worksheet(
         mapped_checkbox_cells.add(checkbox['cell'])
         seen_targets.add(checkbox['cell'])
 
+    uncertain_targets = []
     for row_index in range(start_row, header_row):
+        if not include_existing_fields and worksheet.row_dimensions[row_index].hidden:
+            continue
         for column_index in range(1, max_column + 1):
             cell = worksheet.cell(row_index, column_index)
             label = cell.value
@@ -970,7 +999,36 @@ def _analyze_worksheet(
             ):
                 continue
 
-            target_column = _merged_right_edge(row_index, column_index, merged_ranges) + 1
+            adjacent_column = _merged_right_edge(row_index, column_index, merged_ranges) + 1
+            target_column = adjacent_column
+            if not include_existing_fields and target_column <= max_column:
+                adjacent, merge = _merged_cell_target(worksheet, worksheet.cell(row_index, target_column))
+                if (
+                    _input_column_hidden(worksheet, column_index)
+                    or _input_column_hidden(worksheet, adjacent.column)
+                    or adjacent.value not in (None, '')
+                ):
+                    continue
+                if _is_known_input_label(label) and not _input_slot_evidence(worksheet, adjacent, merge):
+                    candidates = []
+                    for next_column in range(target_column + 1, min(target_column + 2, max_column) + 1):
+                        candidate, merged = _merged_cell_target(worksheet, worksheet.cell(row_index, next_column))
+                        if candidate.value not in (None, '') or candidate.row != row_index:
+                            break
+                        if (
+                            candidate.column == next_column
+                            and not _input_column_hidden(worksheet, next_column)
+                            and _input_slot_evidence(worksheet, candidate, merged)
+                        ):
+                            candidates.append(next_column)
+                    if len(candidates) > 1:
+                        uncertain_targets.append(
+                            f'Label "{label.strip()}" ({cell.coordinate}) punya beberapa kemungkinan isian. '
+                            'Pilih alamat sel melalui isian tambahan.'
+                        )
+                        continue
+                    if candidates:
+                        target_column = candidates[0]
             while target_column <= max_column:
                 target_cell = worksheet.cell(row_index, target_column)
                 if target_cell.value not in (None, '') and not include_existing_fields:
@@ -1007,7 +1065,8 @@ def _analyze_worksheet(
                             ),
                             'source': 'label',
                             'confidence': (
-                                0.9 if _is_known_input_label(label) else 0.65
+                                0.75 if target_column > adjacent_column
+                                else 0.9 if _is_known_input_label(label) else 0.65
                             ),
                             'included': True,
                         }
@@ -1019,7 +1078,7 @@ def _analyze_worksheet(
         worksheet,
         [*fields, *headers],
     )
-    diagnostics = []
+    diagnostics = uncertain_targets
     footer_row = _find_total_row(worksheet, header_row, max_column, end_row) if headers else None
     first_item_row = header_row + 1
     max_items = footer_row - first_item_row if footer_row else None

@@ -3,6 +3,7 @@ from __future__ import annotations
 import shutil
 import logging
 import json
+import os
 import re
 import tempfile
 import uuid
@@ -18,6 +19,7 @@ from docx import Document as DocxDocument
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
+from lxml import etree
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import func, inspect, text
@@ -34,6 +36,7 @@ from .database import Base, SessionLocal, engine
 from .it_reporting import router as it_reporting_router
 from .models import Category, DocumentRecord, EmailRecipient, EmailTemplate, Template
 from .seed import seed_database
+from .workbook_links import LINK_ERROR, WORKBOOK_RELS, validate_workbook_links
 from .spreadsheets import (
     analyze_spreadsheet,
     extract_spreadsheet_data,
@@ -176,6 +179,139 @@ def list_templates(db: Session = Depends(get_db)) -> list[dict]:
     ]
 
 
+class InvalidOfficeUpload(ValueError):
+    pass
+
+
+_OFFICE_MACRO_ERROR = 'Template mengandung makro VBA. Simpan ulang sebagai file Office tanpa makro.'
+_OFFICE_ACTIVEX_ERROR = 'Template mengandung kontrol ActiveX. Ganti kontrol itu dengan kontrol formulir biasa.'
+_OFFICE_EMBEDDED_ERROR = 'Template mengandung objek atau file tertanam (OLE). Hapus objek tertanam sebelum mengunggah.'
+_OFFICE_CONNECTION_ERROR = 'Template memiliki koneksi data. Hapus koneksi data di Excel sebelum mengunggah.'
+
+
+def _read_office_xml(package: ZipFile, part: str) -> etree._Element:
+    try:
+        return etree.fromstring(
+            package.read(part),
+            etree.XMLParser(resolve_entities=False, no_network=True),
+        )
+    except etree.XMLSyntaxError as error:
+        raise InvalidOfficeUpload('Ada bagian XML Office yang rusak atau tidak dapat dibaca.') from error
+
+
+def _check_office_relationships(package: ZipFile, relationships: list[str]) -> set[str]:
+    blocked_types = {
+        'vbaproject': _OFFICE_MACRO_ERROR,
+        'activexcontrol': _OFFICE_ACTIVEX_ERROR,
+        'activexcontrolbinary': _OFFICE_ACTIVEX_ERROR,
+        'oleobject': _OFFICE_EMBEDDED_ERROR,
+        'package': _OFFICE_EMBEDDED_ERROR,
+    }
+    external_parts = set()
+    for part in relationships:
+        for relation in _read_office_xml(package, part):
+            relation_type = relation.get('Type', '').rsplit('/', 1)[-1].casefold()
+            if relation_type in {'externallink', 'externallinkpath'}:
+                if relation_type == 'externallink' and part != WORKBOOK_RELS:
+                    raise InvalidOfficeUpload(LINK_ERROR)
+                external_parts.add(part)
+                continue
+            if message := blocked_types.get(relation_type):
+                raise InvalidOfficeUpload(message)
+            if relation.get('TargetMode', '').casefold() == 'external' and relation_type != 'hyperlink':
+                raise InvalidOfficeUpload('Template memuat sumber eksternal, seperti gambar atau data tertaut. Gunakan salinan yang tersimpan di dalam file.')
+    return external_parts
+
+
+def _validate_office_upload(path: Path) -> None:
+    office_parts = {
+        '.xlsx': ('xl/workbook.xml', 'spreadsheetml.sheet.main'),
+        '.docx': ('word/document.xml', 'wordprocessingml.document.main'),
+    }
+    part, kind = office_parts[path.suffix]
+    expected_type = f'application/vnd.openxmlformats-officedocument.{kind}+xml'
+    with ZipFile(path) as package:
+        entries = package.infolist()
+        if len(entries) > 1500 or sum(entry.file_size for entry in entries) > 64 * 1024**2:
+            raise InvalidOfficeUpload('Isi arsip Office melebihi batas pemrosesan.')
+        seen = set()
+        relationships = []
+        connections = []
+        has_external_links = False
+        for entry in entries:
+            name = entry.filename.rstrip('/').casefold()
+            if (
+                name in seen
+                or any(segment in {'', '.', '..'} for segment in name.split('/'))
+                or re.search(r'[\\:\x00-\x1f]', name)
+                or entry.flag_bits & 1
+                or entry.file_size > 24 * 1024**2
+            ):
+                raise InvalidOfficeUpload('Arsip Office memiliki bagian yang tidak dapat diproses.')
+            seen.add(name)
+            if not entry.is_dir():
+                if re.fullmatch(r'(?:xl|word)/vbaproject(?:signature(?:agile|v3)?)?\.bin', name):
+                    raise InvalidOfficeUpload(_OFFICE_MACRO_ERROR)
+                if name.startswith(('xl/activex/', 'word/activex/')):
+                    raise InvalidOfficeUpload(_OFFICE_ACTIVEX_ERROR)
+                if name.startswith(('xl/embeddings/', 'word/embeddings/')):
+                    raise InvalidOfficeUpload(_OFFICE_EMBEDDED_ERROR)
+                if name.startswith('xl/externallinks/'):
+                    has_external_links = True
+                if name == 'xl/connections.xml':
+                    connections.append(entry.filename)
+                if name.endswith('.rels'):
+                    relationships.append(entry.filename)
+            if name.endswith(('.xml', '.rels', '.vml')):
+                tail = b''
+                with package.open(entry) as xml_file:
+                    while chunk := xml_file.read(64 * 1024):
+                        text = tail + chunk.replace(b'\x00', b'').upper()
+                        if b'<!DOCTYPE' in text or b'<!ENTITY' in text:
+                            raise InvalidOfficeUpload('Deklarasi XML ini tidak didukung.')
+                        tail = text[-16:]
+        if not {part, '[Content_Types].xml', '_rels/.rels'} <= set(package.namelist()):
+            raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.')
+        types = _read_office_xml(package, '[Content_Types].xml')
+        for entry in types:
+            content_type = entry.get('ContentType', '').casefold()
+            if 'macroenabled' in content_type or content_type.startswith('application/vnd.ms-office.vbaproject'):
+                raise InvalidOfficeUpload(_OFFICE_MACRO_ERROR)
+            if content_type.startswith('application/vnd.ms-office.activex'):
+                raise InvalidOfficeUpload(_OFFICE_ACTIVEX_ERROR)
+            if content_type.endswith('.oleobject'):
+                raise InvalidOfficeUpload(_OFFICE_EMBEDDED_ERROR)
+            if content_type.endswith('.externallink+xml'):
+                has_external_links = True
+            if content_type.endswith('.connections+xml'):
+                connection_part = entry.get('PartName', '').lstrip('/')
+                if connection_part and connection_part not in connections:
+                    connections.append(connection_part)
+        if not any(
+            entry.get('PartName') == f'/{part}' and entry.get('ContentType') == expected_type
+            for entry in types
+        ):
+            raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.')
+        for connection_part in connections:
+            if connection_part not in package.namelist():
+                raise InvalidOfficeUpload('Bagian koneksi data pada workbook tidak ditemukan.')
+            root = _read_office_xml(package, connection_part)
+            if etree.QName(root).localname != 'connections':
+                raise InvalidOfficeUpload('Bagian koneksi data pada workbook tidak valid.')
+            if any(isinstance(child.tag, str) for child in root):
+                raise InvalidOfficeUpload(_OFFICE_CONNECTION_ERROR)
+        external_parts = _check_office_relationships(package, relationships)
+        if external_parts or has_external_links:
+            if path.suffix != '.xlsx':
+                raise InvalidOfficeUpload(LINK_ERROR)
+            try:
+                allowed_parts = validate_workbook_links(package)
+            except ValueError as error:
+                raise InvalidOfficeUpload(str(error)) from error
+            if not allowed_parts or not external_parts <= {WORKBOOK_RELS, *allowed_parts}:
+                raise InvalidOfficeUpload(LINK_ERROR)
+
+
 @app.post('/api/templates')
 async def upload_template(
     file: UploadFile = File(...),
@@ -210,12 +346,18 @@ async def upload_template(
     try:
         with temporary_path.open('wb') as buffer:
             shutil.copyfileobj(file.file, buffer)
+        _validate_office_upload(temporary_path)
         if Path(safe_name).suffix.lower() == '.xlsx':
             analysis = analyze_spreadsheet(temporary_path)
         analysis_json = json.dumps(analysis, ensure_ascii=False, allow_nan=False)
-        temporary_path.replace(target_path)
+        try:
+            os.link(temporary_path, target_path)
+        except FileExistsError:
+            target_path = TEMPLATE_DIR / f'{uuid.uuid4().hex}{temporary_path.suffix}'
+            os.link(temporary_path, target_path)
     except (OSError, ValueError, InvalidFileException, BadZipFile) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+        detail = str(error) if isinstance(error, InvalidOfficeUpload) else 'File template tidak dapat dibaca.'
+        raise HTTPException(status_code=422, detail=detail) from error
     finally:
         if temporary_path.exists():
             temporary_path.unlink()
@@ -226,11 +368,16 @@ async def upload_template(
         description=description,
         status='active',
         version=version,
-        file_name=safe_name,
+        file_name=target_path.name,
         analysis_json=analysis_json,
     )
     db.add(template)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        target_path.unlink(missing_ok=True)
+        raise
     db.refresh(template)
 
     return {
@@ -288,6 +435,16 @@ def _apply_review_analysis(analysis: dict, review: dict) -> dict:
     if not isinstance(review, dict):
         raise ValueError('Struktur hasil review template tidak valid.')
     result = json.loads(json.dumps(analysis))
+    target_sheet = review.get('sheet_name', result.get('sheet_name'))
+    if target_sheet != result.get('sheet_name'):
+        selected = next(
+            (sheet for sheet in result.get('sheets', [])
+             if sheet['sheet_name'] == target_sheet and sheet.get('sheet_state', 'visible') == 'visible'),
+            None,
+        )
+        if selected is None:
+            raise ValueError('Pilih worksheet yang memiliki isian template yang dapat digunakan.')
+        result.update(selected)
     for collection_name in ('fields', 'headers'):
         original = {
             field['key']: field
@@ -339,7 +496,11 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
         raise HTTPException(status_code=415, detail='Pengaturan form hanya tersedia untuk template .xlsx.')
 
     custom_fields = payload.get('custom_fields')
-    if not isinstance(custom_fields, list) or len(custom_fields) > 40:
+    if (
+        not isinstance(custom_fields, list)
+        or len(custom_fields) > 40
+        or any(not isinstance(field, dict) for field in custom_fields)
+    ):
         raise HTTPException(status_code=422, detail='Daftar informasi tambahan tidak valid (maksimal 40).')
     field_options = payload.get(
         'field_options',
@@ -1489,8 +1650,11 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
 
 @app.get('/api/files/{filename}')
 def get_generated_file(filename: str, db: Session = Depends(get_db)) -> FileResponse:
-    file_path = GENERATED_DIR / filename
-    if not file_path.exists():
+    if Path(filename).name != filename or re.search(r'[/\\:\x00-\x1f]', filename):
+        raise HTTPException(status_code=404, detail='File not found')
+    root = GENERATED_DIR.resolve()
+    file_path = (root / filename).resolve()
+    if file_path.parent != root or not file_path.is_file():
         raise HTTPException(status_code=404, detail='File not found')
     document = (
         db.query(DocumentRecord)
@@ -1498,4 +1662,7 @@ def get_generated_file(filename: str, db: Session = Depends(get_db)) -> FileResp
         .first()
     )
     download_name = f'{document.name}{file_path.suffix}' if document else filename
-    return FileResponse(path=file_path, filename=download_name)
+    return FileResponse(path=file_path, filename=download_name, headers={
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+    })
