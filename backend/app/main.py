@@ -182,6 +182,42 @@ class InvalidOfficeUpload(ValueError):
     pass
 
 
+_OFFICE_MACRO_ERROR = 'Template mengandung makro VBA. Simpan ulang sebagai file Office tanpa makro.'
+_OFFICE_ACTIVEX_ERROR = 'Template mengandung kontrol ActiveX. Ganti kontrol itu dengan kontrol formulir biasa.'
+_OFFICE_EMBEDDED_ERROR = 'Template mengandung objek atau file tertanam (OLE). Hapus objek tertanam sebelum mengunggah.'
+_OFFICE_LINK_ERROR = 'Template merujuk ke workbook lain. Putuskan tautan workbook di Excel sebelum mengunggah.'
+_OFFICE_CONNECTION_ERROR = 'Template memiliki koneksi data. Hapus koneksi data di Excel sebelum mengunggah.'
+
+
+def _read_office_xml(package: ZipFile, part: str) -> etree._Element:
+    try:
+        return etree.fromstring(
+            package.read(part),
+            etree.XMLParser(resolve_entities=False, no_network=True),
+        )
+    except etree.XMLSyntaxError as error:
+        raise InvalidOfficeUpload('Ada bagian XML Office yang rusak atau tidak dapat dibaca.') from error
+
+
+def _check_office_relationships(package: ZipFile, relationships: list[str]) -> None:
+    blocked_types = {
+        'vbaproject': _OFFICE_MACRO_ERROR,
+        'activexcontrol': _OFFICE_ACTIVEX_ERROR,
+        'activexcontrolbinary': _OFFICE_ACTIVEX_ERROR,
+        'oleobject': _OFFICE_EMBEDDED_ERROR,
+        'package': _OFFICE_EMBEDDED_ERROR,
+        'externallink': _OFFICE_LINK_ERROR,
+        'externallinkpath': _OFFICE_LINK_ERROR,
+    }
+    for part in relationships:
+        for relation in _read_office_xml(package, part):
+            relation_type = relation.get('Type', '').rsplit('/', 1)[-1].casefold()
+            if message := blocked_types.get(relation_type):
+                raise InvalidOfficeUpload(message)
+            if relation.get('TargetMode', '').casefold() == 'external' and relation_type != 'hyperlink':
+                raise InvalidOfficeUpload('Template memuat sumber eksternal, seperti gambar atau data tertaut. Gunakan salinan yang tersimpan di dalam file.')
+
+
 def _validate_office_upload(path: Path) -> None:
     office_parts = {
         '.xlsx': ('xl/workbook.xml', 'spreadsheetml.sheet.main'),
@@ -194,6 +230,8 @@ def _validate_office_upload(path: Path) -> None:
         if len(entries) > 1500 or sum(entry.file_size for entry in entries) > 64 * 1024**2:
             raise InvalidOfficeUpload('Isi arsip Office melebihi batas pemrosesan.')
         seen = set()
+        relationships = []
+        connections = []
         for entry in entries:
             name = entry.filename.rstrip('/').casefold()
             if (
@@ -205,8 +243,19 @@ def _validate_office_upload(path: Path) -> None:
             ):
                 raise InvalidOfficeUpload('Arsip Office memiliki bagian yang tidak dapat diproses.')
             seen.add(name)
-            if re.search(r'(?:^|/)(?:activex|embeddings|externallinks)(?:/|$)|vbaproject|^xl/connections\.xml$', name):
-                raise InvalidOfficeUpload('Hapus makro, objek tertanam, atau koneksi workbook eksternal.')
+            if not entry.is_dir():
+                if re.fullmatch(r'(?:xl|word)/vbaproject(?:signature(?:agile|v3)?)?\.bin', name):
+                    raise InvalidOfficeUpload(_OFFICE_MACRO_ERROR)
+                if name.startswith(('xl/activex/', 'word/activex/')):
+                    raise InvalidOfficeUpload(_OFFICE_ACTIVEX_ERROR)
+                if name.startswith(('xl/embeddings/', 'word/embeddings/')):
+                    raise InvalidOfficeUpload(_OFFICE_EMBEDDED_ERROR)
+                if name.startswith('xl/externallinks/'):
+                    raise InvalidOfficeUpload(_OFFICE_LINK_ERROR)
+                if name == 'xl/connections.xml':
+                    connections.append(entry.filename)
+                if name.endswith('.rels'):
+                    relationships.append(entry.filename)
             if name.endswith(('.xml', '.rels', '.vml')):
                 tail = b''
                 with package.open(entry) as xml_file:
@@ -217,18 +266,35 @@ def _validate_office_upload(path: Path) -> None:
                         tail = text[-16:]
         if not {part, '[Content_Types].xml', '_rels/.rels'} <= set(package.namelist()):
             raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.')
-        try:
-            types = etree.fromstring(
-                package.read('[Content_Types].xml'),
-                etree.XMLParser(resolve_entities=False, no_network=True),
-            )
-        except etree.XMLSyntaxError as error:
-            raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.') from error
+        types = _read_office_xml(package, '[Content_Types].xml')
+        for entry in types:
+            content_type = entry.get('ContentType', '').casefold()
+            if 'macroenabled' in content_type or content_type.startswith('application/vnd.ms-office.vbaproject'):
+                raise InvalidOfficeUpload(_OFFICE_MACRO_ERROR)
+            if content_type.startswith('application/vnd.ms-office.activex'):
+                raise InvalidOfficeUpload(_OFFICE_ACTIVEX_ERROR)
+            if content_type.endswith('.oleobject'):
+                raise InvalidOfficeUpload(_OFFICE_EMBEDDED_ERROR)
+            if content_type.endswith('.externallink+xml'):
+                raise InvalidOfficeUpload(_OFFICE_LINK_ERROR)
+            if content_type.endswith('.connections+xml'):
+                connection_part = entry.get('PartName', '').lstrip('/')
+                if connection_part and connection_part not in connections:
+                    connections.append(connection_part)
         if not any(
             entry.get('PartName') == f'/{part}' and entry.get('ContentType') == expected_type
             for entry in types
         ):
             raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.')
+        for connection_part in connections:
+            if connection_part not in package.namelist():
+                raise InvalidOfficeUpload('Bagian koneksi data pada workbook tidak ditemukan.')
+            root = _read_office_xml(package, connection_part)
+            if etree.QName(root).localname != 'connections':
+                raise InvalidOfficeUpload('Bagian koneksi data pada workbook tidak valid.')
+            if any(isinstance(child.tag, str) for child in root):
+                raise InvalidOfficeUpload(_OFFICE_CONNECTION_ERROR)
+        _check_office_relationships(package, relationships)
 
 
 @app.post('/api/templates')
