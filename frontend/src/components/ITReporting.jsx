@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Download, Plus } from 'lucide-react'
 import { Modal } from './Modal.jsx'
+import { useRevealAdded } from './useRevealAdded.js'
 import { requestWord, saveDownload } from '../utils/wordTemplates.js'
 
 const fieldClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
@@ -185,6 +186,7 @@ function SkippableReportField({ field, value, onChange }) {
 }
 
 export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSaved }) {
+  const revealEntry = useRevealAdded()
   const [master, setMaster] = useState(initialMaster)
   const [values, setValues] = useState({})
   const [groups, setGroups] = useState({})
@@ -338,7 +340,9 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
                 </>}
               </section>
             ))}
-            <button className={primaryClass} disabled={busy}>Simpan pemetaan</button>
+            <div className="workspace-modal-actions">
+              <button className={primaryClass} disabled={busy}>Simpan pemetaan</button>
+            </div>
           </form>
         </Modal>
       )}
@@ -354,7 +358,7 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
               <section key={group.key} className="space-y-3 rounded-xl border border-brand-200 bg-brand-50/50 p-4">
                 <h3 className="font-semibold text-slate-900">{group.label}</h3>
                 {(groups[group.key] || []).map((row, index) => (
-                  <div className="space-y-3 rounded-xl bg-white p-3" key={row.id}>
+                  <div className="space-y-3 rounded-xl bg-white p-3" key={row.id} role="group" aria-label={`${group.label} ${index + 1}`} data-added-key={row.id} tabIndex={-1}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-medium text-slate-800">{group.label} {index + 1}</p>
                       <button type="button" className={secondaryClass}
@@ -368,15 +372,18 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
                   </div>
                 ))}
                 <button type="button" className={secondaryClass} disabled={(groups[group.key] || []).length >= 100}
-                  onClick={() => {
+                  onClick={(event) => {
                     const id = Array.from(crypto.getRandomValues(new Uint32Array(2))).join('-')
+                    revealEntry(event, id)
                     updateRows(group.key, (rows) => [...rows, { id, values: {} }])
                   }}>
                   <Plus size={15} /> Tambah entri
                 </button>
               </section>
             ))}
-            <button className={primaryClass} disabled={busy}><Download size={16} /> {busy ? 'Membuat laporan…' : 'Generate dan unduh Word'}</button>
+            <div className="workspace-modal-actions">
+              <button className={primaryClass} disabled={busy}><Download size={16} aria-hidden="true" /> {busy ? 'Membuat laporan…' : 'Buat dan unduh Word'}</button>
+            </div>
           </form>
         </Modal>
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import axios from 'axios'
 import {
   ArrowUpRight,
@@ -25,6 +25,7 @@ import {
 import BrandLogo from './components/BrandLogo.jsx'
 import DocumentTable from './components/DocumentTable.jsx'
 import { FormField, Modal, ModalActions } from './components/Modal.jsx'
+import { useRevealAdded } from './components/useRevealAdded.js'
 import ITReporting from './components/ITReporting.jsx'
 import { requestWord, saveDownload } from './utils/wordTemplates.js'
 import TemplateTabs from './components/TemplateTabs.jsx'
@@ -158,6 +159,8 @@ function FieldOptionsEditor({
   currentTemplateOptions = {},
 }) {
   const fieldOptions = options ?? []
+  const revealOption = useRevealAdded()
+  const optionListId = useId()
   const [sourceTemplateId, setSourceTemplateId] = useState('')
   const [sourceAnalysis, setSourceAnalysis] = useState(null)
   const [selectedSourceKey, setSelectedSourceKey] = useState('')
@@ -209,7 +212,7 @@ function FieldOptionsEditor({
         Opsi untuk {label || 'isian baru'}
       </p>
       {fieldOptions.map((option, index) => (
-        <div key={index} className="flex items-center gap-2">
+        <div key={index} data-added-key={`${optionListId}-option-${index}`} className="flex items-center gap-2">
           <input
             value={option}
             maxLength={200}
@@ -262,7 +265,10 @@ function FieldOptionsEditor({
       <button
         type="button"
         disabled={fieldOptions.length >= 100}
-        onClick={() => onChange([...fieldOptions, ''])}
+        onClick={(event) => {
+          revealOption(event, `${optionListId}-option-${fieldOptions.length}`)
+          onChange([...fieldOptions, ''])
+        }}
         className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-xs font-medium text-brand-700 disabled:opacity-50"
       >
         <Plus size={14} />
@@ -343,11 +349,15 @@ function appendPhotoUploads(formData, photos) {
   })
 }
 
+function evidencePhotoKey(file) {
+  return `${file.name}:${file.size}:${file.lastModified}`
+}
+
 function EvidencePhotoList({ photos, setPhotos }) {
   return (
     <ul className="space-y-2">
       {photos.map(({ file, name, extension }, index) => (
-        <li key={`${file.name}:${file.size}:${file.lastModified}`} className="flex items-end gap-2 text-xs text-slate-600">
+        <li key={evidencePhotoKey(file)} data-added-key={evidencePhotoKey(file)} className="flex items-end gap-2 text-xs text-slate-600">
           <label className="min-w-0 flex-1">
             Nama foto {index + 1}
             <span className="mt-1 flex items-center gap-1">
@@ -381,6 +391,7 @@ function EvidencePhotoList({ photos, setPhotos }) {
 }
 
 function App() {
+  const revealAdded = useRevealAdded()
   const [dashboard, setDashboard] = useState(defaultDashboard)
   const [templates, setTemplates] = useState([])
   const [wordTemplates, setWordTemplates] = useState([])
@@ -1359,14 +1370,17 @@ function App() {
     )
   }
 
-  const appendEvidencePhotos = (files) => {
+  const appendEvidencePhotos = (event) => {
+    const files = Array.from(event.currentTarget.files || [])
+    event.currentTarget.value = ''
     setDocumentSaveError('')
+    const selectedKeys = new Set(evidencePhotos.map(({ file }) => evidencePhotoKey(file)))
+    const firstNewFile = files.find((file) => !selectedKeys.has(evidencePhotoKey(file)))
+    if (firstNewFile) revealAdded(event, evidencePhotoKey(firstNewFile))
     setEvidencePhotos((current) => {
-      const selected = new Set(
-        current.map(({ file }) => `${file.name}:${file.size}:${file.lastModified}`),
-      )
+      const selected = new Set(current.map(({ file }) => evidencePhotoKey(file)))
       const additions = files.filter((photo) => {
-        const key = `${photo.name}:${photo.size}:${photo.lastModified}`
+        const key = evidencePhotoKey(photo)
         if (selected.has(key)) return false
         selected.add(key)
         return true
@@ -1698,6 +1712,7 @@ function App() {
               <div>
                 <h1
                   className="workspace-title"
+                  tabIndex={-1}
                   style={{ color: wallpaperTextColor, textShadow: wallpaperTextShadow }}
                 >
                   {pageTitles[activeSection]}
@@ -2586,10 +2601,7 @@ function App() {
                       type="file"
                       accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                       multiple
-                      onChange={(event) => {
-                        appendEvidencePhotos(Array.from(event.target.files || []))
-                        event.target.value = ''
-                      }}
+                      onChange={appendEvidencePhotos}
                       className="sr-only"
                     />
                   </label>
@@ -2663,10 +2675,7 @@ function App() {
                           type="file"
                           accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                           multiple
-                          onChange={(event) => {
-                            appendEvidencePhotos(Array.from(event.target.files || []))
-                            event.target.value = ''
-                          }}
+                          onChange={appendEvidencePhotos}
                           className="sr-only"
                         />
                       </label>
@@ -2950,7 +2959,7 @@ function App() {
                   )}
                   {itemRows.map((item, rowIndex) => (
                     <div key={rowIndex} className="space-y-2">
-                      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                      <div role="group" aria-label={`Item ${rowIndex + 1}`} data-added-key={`excel-row-${rowIndex}`} tabIndex={-1} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                         <div className="flex items-center justify-between">
                           <p className="text-sm font-medium text-slate-700">Item {rowIndex + 1}</p>
                           {itemRows.length > 1 && (
@@ -3017,7 +3026,10 @@ function App() {
                             templateAnalysis.max_items != null &&
                             itemRows.length >= templateAnalysis.max_items
                           }
-                          onClick={() => setItemRows((current) => [...current, {}])}
+                          onClick={(event) => {
+                            revealAdded(event, `excel-row-${itemRows.length}`)
+                            setItemRows((current) => [...current, {}])
+                          }}
                           className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Plus size={15} />
@@ -3029,15 +3041,13 @@ function App() {
                 </section>
               </>
             )}
-            {documentSaveError && (
-              <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{documentSaveError}</p>
-            )}
             <ModalActions
               onCancel={() => setDialog(null)}
               saving={saving}
               formNoValidate={Boolean(savePhotosOnly)}
+              error={documentSaveError}
               submitLabel={
-                documentMode === 'edit' ? 'Simpan perubahan' : documentMode === 'copy' ? 'Buat salinan' : 'Generate'
+                documentMode === 'edit' ? 'Simpan perubahan' : documentMode === 'copy' ? 'Buat salinan' : 'Buat dokumen'
               }
             />
           </form>
@@ -3172,7 +3182,7 @@ function App() {
                   {folderWorkflowError}
                 </p>
               )}
-              <div className="flex flex-wrap justify-between gap-3 border-t border-slate-200 pt-4">
+              <div className="workspace-modal-actions flex flex-wrap justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setDialog('new-document')}
@@ -3906,30 +3916,10 @@ function App() {
                     atau kotak pilihan buatan Anda sendiri.
                   </p>
                 </div>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={templateCustomFields.length >= 40}
-                    onClick={() =>
-                      setTemplateCustomFields((current) => [
-                        ...current,
-                        {
-                          key: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-                          label: '',
-                          cell: '',
-                          input_type: 'text',
-                        },
-                      ])
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:opacity-50"
-                  >
-                    <Plus size={15} />
-                    Tambah isian
-                  </button>
-                </div>
                 {templateCustomFields.map((field, index) => (
                   <div
                     key={field.key}
+                    data-added-key={field.key}
                     className="grid gap-3 rounded-lg bg-slate-50 p-3"
                   >
                     <label className="text-sm font-medium text-slate-700">
@@ -4028,9 +4018,23 @@ function App() {
                       className="self-end rounded-lg px-3 py-2 text-red-700 hover:bg-red-50"
                     >
                       <Trash2 size={16} />
+                      Hapus isian
                     </button>
                   </div>
                 ))}
+                <button
+                  type="button"
+                  disabled={templateCustomFields.length >= 40}
+                  onClick={(event) => {
+                    const key = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+                    revealAdded(event, key)
+                    setTemplateCustomFields((current) => [...current, { key, label: '', cell: '', input_type: 'text' }])
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 disabled:opacity-50"
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  Tambah isian
+                </button>
               </>
             )}
             <ModalActions
