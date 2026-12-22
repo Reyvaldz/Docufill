@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base
+from app.it_word import inspect_template, render_template
 from app.it_reporting import (
     MasterMapping, delete_master, download_master, generate_word, list_masters,
     map_master, owned_master, upload_master,
@@ -28,6 +29,23 @@ def word_fixture(expression='{{ report_title }}'):
     output = BytesIO()
     document.save(output)
     return output.getvalue()
+
+
+def test_split_word_runs_use_visible_label_and_preserve_surrounding_format():
+    document = Document()
+    paragraph = document.add_paragraph()
+    paragraph.add_run('Nomor tiket: ').bold = True
+    paragraph.add_run('{{ ticket_')
+    paragraph.add_run('id }}')
+    output = BytesIO()
+    document.save(output)
+    source = output.getvalue()
+
+    fields = inspect_template(source)['fields']
+    assert [(field['key'], field['label']) for field in fields] == [('ticket_id', 'Nomor tiket')]
+    rendered = Document(BytesIO(render_template(source, {'ticket_id': 'IT-42'}, [])))
+    assert rendered.paragraphs[0].text == 'Nomor tiket: IT-42'
+    assert rendered.paragraphs[0].runs[0].bold
 
 
 def test_word_upload_mapping_photo_render_and_owner_isolation():

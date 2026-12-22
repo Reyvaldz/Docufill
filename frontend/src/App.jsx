@@ -2502,12 +2502,14 @@ function App() {
           }
           onClose={() => setDialog(null)}
           wide
+          fixedActions
         >
           <form
             onSubmit={generateDocument}
             onInvalidCapture={() => setDocumentSaveError('Periksa kolom yang ditandai sebelum menyimpan.')}
-            className="space-y-4"
+            className="workspace-fixed-form"
           >
+            <div className="workspace-dialog-scroll space-y-4">
             {documentMode === 'create' ? (
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3041,6 +3043,7 @@ function App() {
                 </section>
               </>
             )}
+            </div>
             <ModalActions
               onCancel={() => setDialog(null)}
               saving={saving}
@@ -3537,8 +3540,10 @@ function App() {
             }
           }}
           wide
+          fixedActions
         >
-          <form onSubmit={saveTemplateFields} className="space-y-4">
+          <form onSubmit={saveTemplateFields} className="workspace-fixed-form">
+            <div className="workspace-dialog-scroll space-y-4">
             {templateAnalysisError && (
               <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
                 {templateAnalysisError}
@@ -3549,6 +3554,11 @@ function App() {
             )}
             {templateFieldAnalysis && (
               <>
+                {templateFieldAnalysis.diagnostics?.map((message) => (
+                  <p key={message} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    {message}
+                  </p>
+                ))}
                 <p className="text-sm text-slate-600">
                   Cocokkan pratinjau form dengan sheet{' '}
                   <strong>{templateFieldAnalysis.sheet_name}</strong>. Kalau ada bagian yang
@@ -3711,7 +3721,7 @@ function App() {
                                 />
                               )}
                               <span className="mt-1 block text-xs font-normal text-slate-500">
-                                Sel {field.input_cell} · keyakinan {Math.round(field.confidence * 100)}%
+                                Sel {field.input_cell} · {field.confidence >= 0.85 ? 'Cocok dengan pola template' : 'Periksa alamat isian'}
                               </span>
                             </label>
                             {field.source !== 'form_control' && (
@@ -4037,6 +4047,7 @@ function App() {
                 </button>
               </>
             )}
+            </div>
             <ModalActions
               onCancel={() => {
                 if (returnToTemplatePicker) {

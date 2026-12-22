@@ -299,8 +299,9 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
   return (
     <>
       {mode === 'mapping' && (
-        <Modal title="Review pemetaan Word" onClose={close} wide>
-          <form className="space-y-4" onSubmit={saveMapping}>
+        <Modal title="Review pemetaan Word" onClose={close} wide fixedActions>
+          <form className="workspace-fixed-form" onSubmit={saveMapping}>
+            <div className="workspace-dialog-scroll space-y-4">
             {status}
             <button type="button" className={secondaryClass} disabled={busy} onClick={downloadTemplate}>
               <Download size={16} /> Unduh template Word
@@ -340,6 +341,7 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
                 </>}
               </section>
             ))}
+            </div>
             <div className="workspace-modal-actions">
               <button className={primaryClass} disabled={busy}>Simpan pemetaan</button>
             </div>
@@ -347,8 +349,9 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
         </Modal>
       )}
       {mode === 'report' && (
-        <Modal title={'Isi laporan · ' + master.name} onClose={close} wide>
-          <form className="space-y-4" onSubmit={generate}>
+        <Modal title={'Isi laporan · ' + master.name} onClose={close} wide fixedActions>
+          <form className="workspace-fixed-form" onSubmit={generate}>
+            <div className="workspace-dialog-scroll space-y-4">
             {status}
             <FieldSections fields={master.fields.filter((field) => !field.hidden)} renderField={(field) => (
               <SkippableReportField key={field.key} field={field} value={values[field.key]}
@@ -381,6 +384,7 @@ export default function ITReporting({ apiUrl, initialMaster, mode, onClose, onSa
                 </button>
               </section>
             ))}
+            </div>
             <div className="workspace-modal-actions">
               <button className={primaryClass} disabled={busy}><Download size={16} aria-hidden="true" /> {busy ? 'Membuat laporan…' : 'Buat dan unduh Word'}</button>
             </div>

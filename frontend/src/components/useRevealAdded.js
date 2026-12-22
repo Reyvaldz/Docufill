@@ -16,12 +16,14 @@ export function useRevealAdded() {
     const target = input || row
     target.focus({ preventScroll: true })
     const bounds = target.getBoundingClientRect()
-    const top = dialog.querySelector('.workspace-modal-title').getBoundingClientRect().bottom + 12
+    const scroller = row.closest('.workspace-dialog-scroll') || dialog
+    const viewport = scroller.getBoundingClientRect()
+    const top = Math.max(viewport.top, dialog.querySelector('.workspace-modal-title').getBoundingClientRect().bottom) + 12
     const footer = dialog.querySelector('.workspace-modal-actions')
-    const bottom = Math.min(dialog.getBoundingClientRect().bottom, footer?.getBoundingClientRect().top ?? Infinity) - 12
+    const bottom = Math.min(viewport.bottom, footer?.getBoundingClientRect().top ?? Infinity) - 12
     if (bounds.top < top || bounds.bottom > bottom) {
       const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-      dialog.scrollBy({ top: bounds.top - top, behavior })
+      scroller.scrollBy({ top: bounds.top - top, behavior })
     }
 
     row.classList.remove('workspace-added')

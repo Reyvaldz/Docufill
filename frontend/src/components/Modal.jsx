@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 
-export function Modal({ title, onClose, children, wide = false }) {
+export function Modal({ title, onClose, children, wide = false, fixedActions = false }) {
   const titleId = useId()
   const dialog = useRef(null)
   const heading = useRef(null)
@@ -51,7 +51,7 @@ export function Modal({ title, onClose, children, wide = false }) {
         onKeyDown={handleKeys}
         className={`max-h-[90vh] w-full ${
           wide ? 'max-w-5xl' : 'max-w-xl'
-        } overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl`}
+        } ${fixedActions ? 'workspace-fixed-dialog' : 'overflow-y-auto'} rounded-2xl bg-white p-6 shadow-2xl`}
       >
         <div className="workspace-modal-title mb-5 flex items-center justify-between">
           <h2 ref={heading} id={titleId} tabIndex={-1} className="text-xl font-semibold text-slate-900">

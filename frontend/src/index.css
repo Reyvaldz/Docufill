@@ -608,6 +608,46 @@ input[type='number']::-webkit-outer-spin-button {
   font-weight: 400;
 }
 
+.workspace [role='dialog'].workspace-fixed-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(90dvh, 54rem);
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.workspace-fixed-dialog .workspace-modal-title,
+.workspace-fixed-dialog .workspace-modal-actions {
+  position: static;
+  flex: 0 0 auto;
+}
+
+.workspace-fixed-dialog .workspace-modal-content,
+.workspace-fixed-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.workspace-fixed-dialog .workspace-modal-content {
+  padding: 0;
+}
+
+.workspace-dialog-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 1rem;
+  padding: var(--dialog-padding);
+}
+
+.workspace-fixed-dialog .workspace-modal-actions {
+  padding-inline: var(--dialog-padding);
+}
+
 .workspace-added {
   animation: workspace-added 220ms ease-out both;
 }

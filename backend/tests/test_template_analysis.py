@@ -1,5 +1,9 @@
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from openpyxl import Workbook
+from openpyxl.styles import Border, Side
 
 from app.main import _apply_review_analysis
 from app.spreadsheets import analyze_spreadsheet
@@ -9,6 +13,30 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class TemplateAnalysisReviewTests(unittest.TestCase):
+    def test_structured_label_slots_skip_hidden_rows_and_flag_ambiguous_targets(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = 'Form'
+        sheet['A2'] = 'Nama karyawan'
+        sheet.merge_cells('C2:D2')
+        sheet['A3'] = 'Departemen'
+        sheet.row_dimensions[3].hidden = True
+        sheet['A4'] = 'Tanggal pengajuan'
+        sheet['B4'] = '=TODAY()'
+        sheet['A5'] = 'Tujuan'
+        border = Border(bottom=Side(style='thin'))
+        sheet['C5'].border = border
+        sheet['D5'].border = border
+        sheet['A8'], sheet['B8'], sheet['C8'], sheet['D8'] = 'Barang', 'Jumlah', 'Harga', 'Catatan'
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'struktur.xlsx'
+            workbook.save(path)
+            result = analyze_spreadsheet(path)
+
+        targets = {field['label_cell']: field['input_cell'] for field in result['fields']}
+        self.assertEqual({'A2': 'C2'}, targets)
+        self.assertTrue(any('A5' in warning for warning in result['diagnostics']))
+
     def test_review_edits_update_primary_sheet_snapshot(self):
         source = analyze_spreadsheet(
             PROJECT_ROOT / 'samples' / 'complex-template.xlsx'
