@@ -315,7 +315,6 @@ async def upload_template(
     description: str = Form(''),
     version: str = Form('1.0'),
     db: Session = Depends(get_db),
-    clean_stale_links: bool = Form(False),
 ) -> dict:
     category = db.query(Category).filter(Category.id == category_id).first()
     if not category:
@@ -352,11 +351,6 @@ async def upload_template(
                 raise ExternalWorkbookLinkUpload(
                     'Tautan ke workbook lain masih digunakan atau belum dapat dipastikan aman untuk dibersihkan.'
                 ) from None
-            if clean_stale_links is not True:
-                raise HTTPException(status_code=409, detail={
-                    'code': 'stale_workbook_links',
-                    'message': 'Template memiliki referensi lama yang tidak digunakan. DocuFill dapat membersihkannya pada salinan template tanpa mengubah file asli.',
-                }) from None
             plan.write(temporary_path, cleaned_path)
             _validate_office_upload(cleaned_path)
             validated_path = cleaned_path

@@ -97,7 +97,7 @@ def test_keeps_links_when_used_or_usage_is_uncertain(tmp_path, usage):
     assert find_stale_workbook_links(source) is None
 
 
-def test_upload_requires_opt_in_then_validates_copy_and_preserves_other_parts(tmp_path, monkeypatch):
+def test_upload_cleans_only_unused_links_and_validates_copy(tmp_path, monkeypatch):
     source = tmp_path / 'fixture.xlsx'
     make_workbook(source)
     original = source.read_bytes()
@@ -111,19 +111,6 @@ def test_upload_requires_opt_in_then_validates_copy_and_preserves_other_parts(tm
             category = Category(name='QA')
             db.add(category)
             db.commit()
-
-            async def upload(**kwargs):
-                return await main.upload_template(
-                    UploadFile(BytesIO(original), filename=source.name),
-                    'Template uji', category.id, '', '1.0', db, **kwargs,
-                )
-
-            with pytest.raises(HTTPException) as confirmation:
-                asyncio.run(upload())
-            assert confirmation.value.status_code == 409
-            assert confirmation.value.detail['code'] == 'stale_workbook_links'
-            assert db.query(Template).count() == 0
-            assert list(templates.iterdir()) == []
 
             workbook = Workbook()
             workbook.active.title = 'Form'
@@ -147,11 +134,15 @@ def test_upload_requires_opt_in_then_validates_copy_and_preserves_other_parts(tm
             with pytest.raises(HTTPException, match='masih digunakan') as denied:
                 asyncio.run(main.upload_template(
                     UploadFile(BytesIO(active.read_bytes()), filename=active.name),
-                    'Template aktif', category.id, '', '1.0', db, clean_stale_links=True,
+                    'Template aktif', category.id, '', '1.0', db,
                 ))
             assert denied.value.status_code == 422
 
-            record = asyncio.run(upload(clean_stale_links=True))
+            assert db.query(Template).count() == 1
+            record = asyncio.run(main.upload_template(
+                UploadFile(BytesIO(original), filename=source.name),
+                'Template uji', category.id, '', '1.0', db,
+            ))
             saved = templates / record['file_name']
             main._validate_office_upload(saved)
             assert original == source.read_bytes()

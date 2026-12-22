@@ -1,4 +1,4 @@
-"""Conservatively remove unused workbook links from an explicitly approved copy."""
+"""Conservatively remove proven-unused workbook links from an upload copy."""
 
 from dataclasses import dataclass
 import posixpath

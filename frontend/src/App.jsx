@@ -453,7 +453,6 @@ function App() {
   const [returnToTemplatePicker, setReturnToTemplatePicker] = useState(false)
   const [saving, setSaving] = useState(false)
   const [templateUploadError, setTemplateUploadError] = useState('')
-  const [templateCleanupOffer, setTemplateCleanupOffer] = useState(null)
   const templateUploadRequest = useRef(null)
   const [worksheetChoice, setWorksheetChoice] = useState(null)
   const [deletingTemplateId, setDeletingTemplateId] = useState(null)
@@ -1352,7 +1351,6 @@ function App() {
       setSaving(false)
     }
     setTemplateUploadError('')
-    setTemplateCleanupOffer(null)
   }
 
   const closeTemplateUpload = () => {
@@ -1367,15 +1365,11 @@ function App() {
     setDialog('upload-template')
   }
 
-  const uploadTemplate = async (event, approvedForm = null) => {
+  const uploadTemplate = async (event) => {
     event.preventDefault()
-    if (saving || templateUploadRequest.current || (templateCleanupOffer && !approvedForm)) return
+    if (saving || templateUploadRequest.current) return
     setTemplateUploadError('')
-    const formData = approvedForm ?? new FormData(event.currentTarget)
-    if (approvedForm) {
-      formData.set('clean_stale_links', 'true')
-      setTemplateCleanupOffer(null)
-    }
+    const formData = new FormData(event.currentTarget)
     const uploadedCategoryId = String(formData.get('category_id') || '')
     const filename = formData.get('file')?.name?.toLowerCase() || ''
     if (!filename.endsWith('.xlsx') && !filename.endsWith('.docx')) {
@@ -1436,18 +1430,11 @@ function App() {
       setNotice(
         refreshFailed
           ? 'Template berhasil diunggah dan ditambahkan. Sebagian data lain gagal diperbarui.'
-          : approvedForm ? 'Salinan template berhasil dibersihkan dan diunggah.' : 'Template berhasil diunggah.',
+          : 'Template berhasil diunggah.',
       )
     } catch (error) {
       if (request.signal.aborted || templateUploadRequest.current !== request) return
       const detail = error.response?.data?.detail
-      if (
-        !approvedForm && filename.endsWith('.xlsx') && error.response?.status === 409 &&
-        detail?.code === 'stale_workbook_links' && typeof detail.message === 'string'
-      ) {
-        setTemplateCleanupOffer({ formData, message: detail.message })
-        return
-      }
       console.error('Unable to upload template', error)
       const fallback = error.response
         ? `Template gagal diunggah (HTTP ${error.response.status}).`
@@ -3557,7 +3544,7 @@ function App() {
               <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{templateUploadError}</p>
             )}
             <p className="text-sm text-slate-600">Pilih divisi dan file. Setelah mengunggah, Anda bisa meninjau kolom isian template.</p>
-            <fieldset disabled={saving || Boolean(templateCleanupOffer)} className="space-y-5">
+            <fieldset disabled={saving} className="space-y-5">
             <section className="space-y-4 rounded-xl border border-slate-200 p-4">
               <h3 className="text-sm font-semibold text-slate-900">Informasi template</h3>
               <FormField name="name" label="Nama template" required />
@@ -3582,7 +3569,7 @@ function App() {
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault()
-                if (saving || templateCleanupOffer) return
+                if (saving) return
                 if (event.dataTransfer.files.length !== 1) {
                   setTemplateUploadError('Tarik satu file template saja.')
                   return
@@ -3606,25 +3593,7 @@ function App() {
               </p>
             </section>
             </fieldset>
-            {templateCleanupOffer ? (
-              <div className="space-y-3">
-                <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-                  {templateCleanupOffer.message}
-                </p>
-                <div className="workspace-modal-actions flex flex-wrap justify-end gap-3">
-                  <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
-                    onClick={closeTemplateUpload}>
-                    Batal
-                  </button>
-                  <button type="button" className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white"
-                    onClick={(event) => uploadTemplate(event, templateCleanupOffer.formData)}>
-                    Bersihkan dan lanjutkan
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <ModalActions onCancel={closeTemplateUpload} saving={saving} submitLabel="Unggah dan lanjutkan" />
-            )}
+            <ModalActions onCancel={closeTemplateUpload} saving={saving} submitLabel="Unggah dan lanjutkan" />
           </form>
         </Modal>
       )}
