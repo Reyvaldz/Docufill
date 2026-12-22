@@ -36,7 +36,7 @@ from .database import Base, SessionLocal, engine
 from .it_reporting import router as it_reporting_router
 from .models import Category, DocumentRecord, EmailRecipient, EmailTemplate, Template
 from .seed import seed_database
-from .stale_workbook_links import find_stale_workbook_links
+from .workbook_links import LINK_ERROR, WORKBOOK_RELS, validate_workbook_links
 from .spreadsheets import (
     analyze_spreadsheet,
     extract_spreadsheet_data,
@@ -183,14 +183,9 @@ class InvalidOfficeUpload(ValueError):
     pass
 
 
-class ExternalWorkbookLinkUpload(InvalidOfficeUpload):
-    pass
-
-
 _OFFICE_MACRO_ERROR = 'Template mengandung makro VBA. Simpan ulang sebagai file Office tanpa makro.'
 _OFFICE_ACTIVEX_ERROR = 'Template mengandung kontrol ActiveX. Ganti kontrol itu dengan kontrol formulir biasa.'
 _OFFICE_EMBEDDED_ERROR = 'Template mengandung objek atau file tertanam (OLE). Hapus objek tertanam sebelum mengunggah.'
-_OFFICE_LINK_ERROR = 'Template merujuk ke workbook lain. Putuskan tautan workbook di Excel sebelum mengunggah.'
 _OFFICE_CONNECTION_ERROR = 'Template memiliki koneksi data. Hapus koneksi data di Excel sebelum mengunggah.'
 
 
@@ -204,7 +199,7 @@ def _read_office_xml(package: ZipFile, part: str) -> etree._Element:
         raise InvalidOfficeUpload('Ada bagian XML Office yang rusak atau tidak dapat dibaca.') from error
 
 
-def _check_office_relationships(package: ZipFile, relationships: list[str]) -> bool:
+def _check_office_relationships(package: ZipFile, relationships: list[str]) -> set[str]:
     blocked_types = {
         'vbaproject': _OFFICE_MACRO_ERROR,
         'activexcontrol': _OFFICE_ACTIVEX_ERROR,
@@ -212,18 +207,20 @@ def _check_office_relationships(package: ZipFile, relationships: list[str]) -> b
         'oleobject': _OFFICE_EMBEDDED_ERROR,
         'package': _OFFICE_EMBEDDED_ERROR,
     }
-    has_external_links = False
+    external_parts = set()
     for part in relationships:
         for relation in _read_office_xml(package, part):
             relation_type = relation.get('Type', '').rsplit('/', 1)[-1].casefold()
             if relation_type in {'externallink', 'externallinkpath'}:
-                has_external_links = True
+                if relation_type == 'externallink' and part != WORKBOOK_RELS:
+                    raise InvalidOfficeUpload(LINK_ERROR)
+                external_parts.add(part)
                 continue
             if message := blocked_types.get(relation_type):
                 raise InvalidOfficeUpload(message)
             if relation.get('TargetMode', '').casefold() == 'external' and relation_type != 'hyperlink':
                 raise InvalidOfficeUpload('Template memuat sumber eksternal, seperti gambar atau data tertaut. Gunakan salinan yang tersimpan di dalam file.')
-    return has_external_links
+    return external_parts
 
 
 def _validate_office_upload(path: Path) -> None:
@@ -303,8 +300,16 @@ def _validate_office_upload(path: Path) -> None:
                 raise InvalidOfficeUpload('Bagian koneksi data pada workbook tidak valid.')
             if any(isinstance(child.tag, str) for child in root):
                 raise InvalidOfficeUpload(_OFFICE_CONNECTION_ERROR)
-        if _check_office_relationships(package, relationships) or has_external_links:
-            raise ExternalWorkbookLinkUpload(_OFFICE_LINK_ERROR)
+        external_parts = _check_office_relationships(package, relationships)
+        if external_parts or has_external_links:
+            if path.suffix != '.xlsx':
+                raise InvalidOfficeUpload(LINK_ERROR)
+            try:
+                allowed_parts = validate_workbook_links(package)
+            except ValueError as error:
+                raise InvalidOfficeUpload(str(error)) from error
+            if not allowed_parts or not external_parts <= {WORKBOOK_RELS, *allowed_parts}:
+                raise InvalidOfficeUpload(LINK_ERROR)
 
 
 @app.post('/api/templates')
@@ -336,39 +341,26 @@ async def upload_template(
         raise HTTPException(status_code=415, detail='Template harus berupa file .xlsx atau .docx')
     target_path = TEMPLATE_DIR / safe_name
     temporary_path = TEMPLATE_DIR / f'.{uuid.uuid4().hex}{Path(safe_name).suffix.lower()}'
-    cleaned_path = temporary_path.with_name(temporary_path.stem + '-cleaned.xlsx')
     analysis = {}
     analysis_json = '{}'
     try:
         with temporary_path.open('wb') as buffer:
             shutil.copyfileobj(file.file, buffer)
-        validated_path = temporary_path
-        try:
-            _validate_office_upload(temporary_path)
-        except ExternalWorkbookLinkUpload:
-            plan = find_stale_workbook_links(temporary_path) if temporary_path.suffix == '.xlsx' else None
-            if plan is None:
-                raise ExternalWorkbookLinkUpload(
-                    'Tautan ke workbook lain masih digunakan atau belum dapat dipastikan aman untuk dibersihkan.'
-                ) from None
-            plan.write(temporary_path, cleaned_path)
-            _validate_office_upload(cleaned_path)
-            validated_path = cleaned_path
+        _validate_office_upload(temporary_path)
         if Path(safe_name).suffix.lower() == '.xlsx':
-            analysis = analyze_spreadsheet(validated_path)
+            analysis = analyze_spreadsheet(temporary_path)
         analysis_json = json.dumps(analysis, ensure_ascii=False, allow_nan=False)
         try:
-            os.link(validated_path, target_path)
+            os.link(temporary_path, target_path)
         except FileExistsError:
             target_path = TEMPLATE_DIR / f'{uuid.uuid4().hex}{temporary_path.suffix}'
-            os.link(validated_path, target_path)
+            os.link(temporary_path, target_path)
     except (OSError, ValueError, InvalidFileException, BadZipFile) as error:
         detail = str(error) if isinstance(error, InvalidOfficeUpload) else 'File template tidak dapat dibaca.'
         raise HTTPException(status_code=422, detail=detail) from error
     finally:
         if temporary_path.exists():
             temporary_path.unlink()
-        cleaned_path.unlink(missing_ok=True)
 
     template = Template(
         name=name,

@@ -3,20 +3,20 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
-from fastapi import HTTPException, UploadFile
+from fastapi import UploadFile
 from lxml import etree
 from openpyxl import Workbook, load_workbook
-from openpyxl.worksheet.datavalidation import DataValidation
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app import main
 from app.database import Base
-from app.models import Category, Template
-from app.stale_workbook_links import (
+from app.models import Category
+from app.spreadsheet_package import write_spreadsheet_package
+from app.workbook_links import (
     CONTENT_TYPES, OFFICE_RELS, PACKAGE_RELS, SHEET_NS, TYPES_NS, WORKBOOK,
-    WORKBOOK_RELS, find_stale_workbook_links,
+    WORKBOOK_RELS, validate_workbook_links,
 )
 
 
@@ -78,9 +78,8 @@ def make_workbook(path: Path, usage: str = '') -> None:
                     etree.SubElement(rule, f'{{{SHEET_NS}}}formula').text = 'LegacyRange'
                 data = etree.tostring(root)
             output.writestr(part, data)
-        output.writestr(EXTERNAL_PART,
-            f'<externalLink xmlns="{SHEET_NS}" xmlns:r="{OFFICE_RELS}">'
-            '<externalBook r:id="rId1"/></externalLink>')
+        link = '<ddeLink/>' if usage == 'dde' else '<externalBook r:id="rId1"/>'
+        output.writestr(EXTERNAL_PART, f'<externalLink xmlns="{SHEET_NS}" xmlns:r="{OFFICE_RELS}">{link}</externalLink>')
         output.writestr(EXTERNAL_RELS,
             f'<Relationships xmlns="{PACKAGE_RELS}"><Relationship Id="rId1" '
             f'Type="{OFFICE_RELS}/externalLinkPath" TargetMode="External" Target="file:///fixture.xlsx"/></Relationships>')
@@ -90,14 +89,25 @@ def make_workbook(path: Path, usage: str = '') -> None:
                 '<c:f>LegacyRange</c:f></c:chartSpace>')
 
 
-@pytest.mark.parametrize('usage', ['formula', 'name', 'print', 'validation', 'conditional', 'chart', 'indirect'])
-def test_keeps_links_when_used_or_usage_is_uncertain(tmp_path, usage):
+@pytest.mark.parametrize('usage', ['', 'formula', 'name', 'print', 'validation', 'conditional', 'chart', 'indirect'])
+def test_standard_workbook_links_are_preserved_with_refresh_off(tmp_path, usage):
     source = tmp_path / 'fixture.xlsx'
     make_workbook(source, usage)
-    assert find_stale_workbook_links(source) is None
+    main._validate_office_upload(source)
+    output = tmp_path / 'result.xlsx'
+    write_spreadsheet_package(source, output, {}, {})
+    with ZipFile(source) as before, ZipFile(output) as after:
+        assert validate_workbook_links(after) == {EXTERNAL_PART, EXTERNAL_RELS}
+        assert set(before.namelist()) == set(after.namelist())
+        for part in before.namelist():
+            if part != WORKBOOK:
+                assert before.read(part) == after.read(part)
+        workbook = etree.fromstring(after.read(WORKBOOK))
+        assert workbook.find(f'{{{SHEET_NS}}}workbookPr').get('updateLinks') == 'never'
+        assert workbook.find(f'.//{{{SHEET_NS}}}definedName[@name="LegacyRange"]').text == '[1]Sheet!$1:$30'
 
 
-def test_upload_cleans_only_unused_links_and_validates_copy(tmp_path, monkeypatch):
+def test_upload_stores_workbook_with_links_unchanged(tmp_path, monkeypatch):
     source = tmp_path / 'fixture.xlsx'
     make_workbook(source)
     original = source.read_bytes()
@@ -111,51 +121,25 @@ def test_upload_cleans_only_unused_links_and_validates_copy(tmp_path, monkeypatc
             category = Category(name='QA')
             db.add(category)
             db.commit()
-
-            workbook = Workbook()
-            workbook.active.title = 'Form'
-            workbook.active['A2'] = 'Nama'
-            workbook.create_sheet('Data')['A1'] = 'Finance'
-            workbook['Form']['D2'] = '=Data!A1'
-            dropdown = DataValidation(type='list', formula1='"IT,Finance"')
-            workbook['Form'].add_data_validation(dropdown)
-            dropdown.add('B2')
-            normal = BytesIO()
-            workbook.save(normal)
-            normal.seek(0)
-            normal_result = asyncio.run(main.upload_template(
-                UploadFile(normal, filename='normal.xlsx'),
-                'Template normal', category.id, '', '1.0', db,
-            ))
-            assert (templates / normal_result['file_name']).read_bytes() == normal.getvalue()
-
-            active = tmp_path / 'active.xlsx'
-            make_workbook(active, usage='formula')
-            with pytest.raises(HTTPException, match='masih digunakan') as denied:
-                asyncio.run(main.upload_template(
-                    UploadFile(BytesIO(active.read_bytes()), filename=active.name),
-                    'Template aktif', category.id, '', '1.0', db,
-                ))
-            assert denied.value.status_code == 422
-
-            assert db.query(Template).count() == 1
             record = asyncio.run(main.upload_template(
                 UploadFile(BytesIO(original), filename=source.name),
                 'Template uji', category.id, '', '1.0', db,
             ))
             saved = templates / record['file_name']
-            main._validate_office_upload(saved)
-            assert original == source.read_bytes()
-            with ZipFile(source) as before, ZipFile(saved) as after:
-                assert set(before.namelist()) - set(after.namelist()) == {EXTERNAL_PART, EXTERNAL_RELS}
-                for name in set(after.namelist()) - {WORKBOOK, WORKBOOK_RELS, CONTENT_TYPES}:
-                    assert before.read(name) == after.read(name)
+            assert saved.read_bytes() == original == source.read_bytes()
             result = load_workbook(saved)
             try:
                 assert result.sheetnames == ['Form', 'Referensi']
                 assert result['Form']['D1'].value == '=Referensi!A1'
-                assert 'LegacyRange' not in result.defined_names
+                assert 'LegacyRange' in result.defined_names
             finally:
                 result.close()
     finally:
         engine.dispose()
+
+
+def test_dde_link_is_rejected(tmp_path):
+    source = tmp_path / 'fixture.xlsx'
+    make_workbook(source, 'dde')
+    with pytest.raises(main.InvalidOfficeUpload, match='DDE'):
+        main._validate_office_upload(source)
