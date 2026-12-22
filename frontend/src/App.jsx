@@ -149,6 +149,42 @@ function getWallpaperTextColor(image) {
   return luminance / (pixels.length / 4) < 145 ? '#f8fafc' : '#0f172a'
 }
 
+const templateAnswerLabels = {
+  text: 'Teks', number: 'Angka', date: 'Tanggal', select: 'Dropdown',
+  checkbox: 'Kotak centang', sequence: 'Nomor otomatis',
+}
+
+function hasAnswerChoices(type) {
+  return type === 'select' || type === 'checkbox'
+}
+
+function TemplateFieldCard({ field, type, cell, options, addedKey, children }) {
+  return (
+    <details name="template-field-editor" className="template-field-card">
+      <summary>
+        <span>
+          <strong>{field.label || 'Isian baru'}</strong>
+          <span className="template-field-meta">
+            {templateAnswerLabels[type] || 'Otomatis'}
+            {cell && <> · Sel {cell}</>}
+            {hasAnswerChoices(type) && <> · {(options ?? []).filter((value) => value.trim()).length} pilihan</>}
+          </span>
+        </span>
+        <ChevronDown size={18} aria-hidden="true" />
+      </summary>
+      <div data-added-key={addedKey} className="template-field-body space-y-3">{children}</div>
+    </details>
+  )
+}
+
+function revealInvalidTemplateField(event) {
+  const firstInvalid = event.currentTarget.querySelector('input:invalid, select:invalid, textarea:invalid')
+  if (event.target !== firstInvalid) return
+  for (let details = firstInvalid.closest('details'); details; details = details.parentElement.closest('details')) {
+    details.open = true
+  }
+}
+
 function FieldOptionsEditor({
   label,
   inputType,
@@ -209,14 +245,14 @@ function FieldOptionsEditor({
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
       <p className="text-xs font-medium text-slate-700">
-        Opsi untuk {label || 'isian baru'}
+        Pilihan jawaban
       </p>
       {fieldOptions.map((option, index) => (
         <div key={index} data-added-key={`${optionListId}-option-${index}`} className="flex items-center gap-2">
           <input
             value={option}
             maxLength={200}
-            aria-label={`Opsi ${index + 1} untuk ${label || 'isian baru'}`}
+            aria-label={`Pilihan ${index + 1} untuk ${label || 'isian baru'}`}
             onChange={(event) =>
               onChange(
                 fieldOptions.map((currentOption, optionIndex) =>
@@ -224,12 +260,12 @@ function FieldOptionsEditor({
                 ),
               )
             }
-            placeholder={`Opsi ${index + 1}`}
+            placeholder={`Pilihan ${index + 1}`}
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
           <button
             type="button"
-            aria-label={`Hapus opsi ${index + 1} untuk ${label || 'isian baru'}`}
+            aria-label={`Hapus pilihan ${index + 1} untuk ${label || 'isian baru'}`}
             onClick={() =>
               onChange(fieldOptions.filter((_, optionIndex) => optionIndex !== index))
             }
@@ -239,29 +275,6 @@ function FieldOptionsEditor({
           </button>
         </div>
       ))}
-      <label className="block text-xs font-medium text-slate-700">
-        Opsi massal (satu opsi per baris)
-        <textarea
-          rows={4}
-          value={bulkOptions}
-          onChange={(event) => setBulkOptions(event.target.value)}
-          onBlur={() => {
-            const uniqueOptions = []
-            const seen = new Set()
-            for (const rawOption of bulkOptions.split(/\r?\n/)) {
-              const option = rawOption.trim()
-              const normalized = option.toLocaleLowerCase()
-              if (option && !seen.has(normalized)) {
-                uniqueOptions.push(option)
-                seen.add(normalized)
-              }
-            }
-            onChange(uniqueOptions.slice(0, 100))
-          }}
-          aria-label={`Opsi massal untuk ${label || 'isian baru'}`}
-          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        />
-      </label>
       <button
         type="button"
         disabled={fieldOptions.length >= 100}
@@ -272,12 +285,39 @@ function FieldOptionsEditor({
         className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-2 text-xs font-medium text-brand-700 disabled:opacity-50"
       >
         <Plus size={14} />
-        Tambah opsi
+        Tambah pilihan
       </button>
+      <details className="template-advanced">
+        <summary>Tambahkan banyak pilihan sekaligus</summary>
+        <label className="block text-xs font-medium text-slate-700">
+          Satu pilihan per baris
+          <textarea
+            rows={4}
+            value={bulkOptions}
+            onChange={(event) => setBulkOptions(event.target.value)}
+            onBlur={() => {
+              const uniqueOptions = []
+              const seen = new Set()
+              for (const rawOption of bulkOptions.split(/\r?\n/)) {
+                const option = rawOption.trim()
+                const normalized = option.toLocaleLowerCase()
+                if (option && !seen.has(normalized)) {
+                  uniqueOptions.push(option)
+                  seen.add(normalized)
+                }
+              }
+              onChange(uniqueOptions.slice(0, 100))
+            }}
+            aria-label={`Pilihan massal untuk ${label || 'isian baru'}`}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </label>
+      </details>
       {templates.length > 0 && (
-        <div className="space-y-2 border-t border-slate-200 pt-3">
+        <details className="template-advanced space-y-2">
+          <summary>Salin pilihan dari isian lain</summary>
           <label className="block text-xs font-medium text-slate-700">
-            Salin opsi dari template atau field lain
+            Template sumber
             <select
               value={sourceTemplateId}
               onChange={(event) => loadSourceTemplate(event.target.value)}
@@ -327,7 +367,7 @@ function FieldOptionsEditor({
           {sourceAnalysis && !copyableSourceFields.length && !loadingSource && (
             <p className="text-xs text-slate-500">Template ini belum memiliki field dropdown.</p>
           )}
-        </div>
+        </details>
       )}
       <p className="text-xs text-slate-500">
         {fieldOptions.length
@@ -3542,13 +3582,8 @@ function App() {
           wide
           fixedActions
         >
-          <form onSubmit={saveTemplateFields} className="workspace-fixed-form">
+          <form onSubmit={saveTemplateFields} onInvalidCapture={revealInvalidTemplateField} className="workspace-fixed-form">
             <div className="workspace-dialog-scroll space-y-4">
-            {templateAnalysisError && (
-              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-                {templateAnalysisError}
-              </p>
-            )}
             {!templateFieldAnalysis && !templateAnalysisError && (
               <p className="text-sm text-slate-500">Sedang membaca struktur template Excel…</p>
             )}
@@ -3560,13 +3595,11 @@ function App() {
                   </p>
                 ))}
                 <p className="text-sm text-slate-600">
-                  Cocokkan pratinjau form dengan sheet{' '}
-                  <strong>{templateFieldAnalysis.sheet_name}</strong>. Kalau ada bagian yang
-                  belum terwakili, tambahkan field di pengaturan template di bawah. Dokumen yang
-                  dibuat nanti akan memakai susunan ini.
+                  Periksa isian dari lembar <strong>{templateFieldAnalysis.sheet_name}</strong>.
+                  Buka isian yang ingin Anda ubah.
                 </p>
-                <section className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="font-semibold text-slate-900">Peta sheet workbook</h3>
+                <details className="template-advanced">
+                  <summary>Pengaturan lanjutan · Struktur file Excel</summary>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     {(templateFieldAnalysis.workbook?.sheets || []).map((sheet) => {
                       const sheetAnalyses = (templateFieldAnalysis.sheets || []).filter(
@@ -3606,7 +3639,7 @@ function App() {
                       )
                     })}
                   </div>
-                </section>
+                </details>
                 {templateFieldAnalysis.unmapped_elements?.length > 0 && (
                   <section className="rounded-xl border border-amber-300 bg-amber-50 p-4">
                     <h3 className="font-semibold text-amber-900">
@@ -3625,11 +3658,7 @@ function App() {
                 )}
                 <section className="space-y-4 rounded-xl border border-brand-200 bg-brand-50/50 p-4">
                   <div>
-                    <h3 className="font-semibold text-slate-900">Pratinjau form dokumen</h3>
-                    <p className="text-xs text-slate-600">
-                      Periksa apakah informasi dan rincian ini sudah cocok dengan isi Excel.
-                      Pratinjau hanya contoh, tidak menyimpan data.
-                    </p>
+                    <h3 className="font-semibold text-slate-900">Isian yang ditemukan</h3>
                   </div>
                   {(templateFieldAnalysis.fields.length > 0 ||
                     templateCustomFields.length > 0) && (
@@ -3637,39 +3666,23 @@ function App() {
                       {templateFieldAnalysis.fields
                         .filter((field) => !templateHiddenFields.includes(field.key))
                         .map((field) => (
-                          <div key={field.key}>
-                            <div className="flex items-center justify-between gap-2">
-                              <input
-                                value={field.label}
-                                onChange={(event) =>
-                                  updateReviewedField(
-                                    'fields',
-                                    field.key,
-                                    'label',
-                                    event.target.value,
-                                  )
-                                }
-                                aria-label={`Nama field ${field.label}`}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                          <TemplateFieldCard key={field.key} field={field}
+                            type={field.source === 'form_control' || field.source === 'checkbox' ? 'checkbox' : (field.input_type || 'text')}
+                            cell={field.input_cell} options={templateFieldOptions[field.key] ?? field.options}
+                          >
+                            <label className="block text-sm font-medium text-slate-700">
+                              Nama field
+                              <input value={field.label}
+                                onChange={(event) => updateReviewedField('fields', field.key, 'label', event.target.value)}
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                               />
-                              {field.source === 'checkbox' ||
-                              field.source === 'form_control' ? (
-                                <span className="rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-600">
-                                  Kotak centang
-                                </span>
-                              ) : (
-                                <select
-                                  value={field.input_type || 'text'}
-                                  onChange={(event) =>
-                                    updateReviewedField(
-                                      'fields',
-                                      field.key,
-                                      'input_type',
-                                      event.target.value,
-                                    )
-                                  }
-                                  aria-label={`Jenis field ${field.label}`}
-                                  className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+                            </label>
+                            {field.source !== 'checkbox' && field.source !== 'form_control' && (
+                              <label className="block text-sm font-medium text-slate-700">
+                                Jenis jawaban
+                                <select value={field.input_type || 'text'}
+                                  onChange={(event) => updateReviewedField('fields', field.key, 'input_type', event.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                                 >
                                   <option value="text">Teks</option>
                                   <option value="date">Tanggal</option>
@@ -3677,120 +3690,28 @@ function App() {
                                   <option value="select">Dropdown</option>
                                   <option value="checkbox">Kotak centang</option>
                                 </select>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => removeTemplateField(field.key)}
-                                className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                              >
-                                <Trash2 size={14} />
-                                Hapus dari form
-                              </button>
-                            </div>
-                            <label className="block text-sm font-medium text-slate-700">
-                              {field.source === 'checkbox' ||
-                              field.input_type === 'checkbox' ? (
-                                <div className="mt-1 flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                                  {(templateFieldOptions[field.key] ?? field.options ?? []).map(
-                                    (option) => (
-                                      <span
-                                        key={option}
-                                        className="inline-flex items-center gap-2 text-sm text-slate-600"
-                                      >
-                                        <input type="checkbox" disabled />
-                                        {option}
-                                      </span>
-                                    ),
-                                  )}
-                                </div>
-                              ) : (templateFieldOptions[field.key] ?? field.options)?.length ? (
-                                <select
-                                  disabled
-                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
-                                >
-                                  <option>
-                                    {(templateFieldOptions[field.key] ?? field.options)[0]}
-                                  </option>
-                                </select>
-                              ) : (
-                                <input
-                                  type={field.input_type || 'text'}
-                                  disabled
-                                  placeholder={`Contoh isian (${field.input_cell})`}
-                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
-                                />
-                              )}
-                              <span className="mt-1 block text-xs font-normal text-slate-500">
-                                Sel {field.input_cell} · {field.confidence >= 0.85 ? 'Cocok dengan pola template' : 'Periksa alamat isian'}
-                              </span>
-                            </label>
-                            {field.source !== 'form_control' && (
-                              <FieldOptionsEditor
-                                label={field.label}
-                                inputType={field.input_type}
+                              </label>
+                            )}
+                            {field.source !== 'form_control' && (field.source === 'checkbox' || hasAnswerChoices(field.input_type)) && (
+                              <FieldOptionsEditor label={field.label} inputType={field.input_type}
                                 options={templateFieldOptions[field.key] ?? field.options}
-                                templates={spreadsheetTemplates}
-                                currentTemplateId={editingTemplateId}
+                                templates={spreadsheetTemplates} currentTemplateId={editingTemplateId}
                                 currentTemplateOptions={templateFieldOptions}
-                                onChange={(options) =>
-                                  setTemplateFieldOptions((current) => ({
-                                    ...current,
-                                    [field.key]: options,
-                                  }))
-                                }
+                                onChange={(options) => setTemplateFieldOptions((current) => ({ ...current, [field.key]: options }))}
                               />
                             )}
-                          </div>
+                            <details className="template-advanced">
+                              <summary>Pengaturan lanjutan</summary>
+                              <p className="text-sm text-slate-600">
+                                Alamat sel Excel {field.input_cell} · {field.confidence >= 0.85 ? 'Cocok dengan pola template' : 'Periksa alamat isian'}
+                              </p>
+                            </details>
+                            <button type="button" onClick={() => removeTemplateField(field.key)}
+                              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">
+                              <Trash2 size={15} aria-hidden="true" /> Hapus dari form
+                            </button>
+                          </TemplateFieldCard>
                         ))}
-                      {templateCustomFields.map((field) => (
-                        <label
-                          key={field.key}
-                          className="block text-sm font-medium text-slate-700"
-                        >
-                          {field.label || 'Field tambahan'}
-                          {field.input_type === 'checkbox' ? (
-                            <span className="mt-1 flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                              {(
-                                templateFieldOptions[field.key] ??
-                                field.options ??
-                                []
-                              ).map((option) => (
-                                <span
-                                  key={option}
-                                  className="inline-flex items-center gap-2 text-sm text-slate-600"
-                                >
-                                  <input type="checkbox" disabled />
-                                  {option}
-                                </span>
-                              ))}
-                            </span>
-                          ) : field.input_type === 'select' &&
-                            (templateFieldOptions[field.key] ?? field.options)?.length ? (
-                            <select
-                              disabled
-                              className="mt-1 w-full rounded-lg border border-brand-300 bg-white px-3 py-2 disabled:opacity-100"
-                            >
-                              <option>
-                                {(templateFieldOptions[field.key] ?? field.options)[0]}
-                              </option>
-                            </select>
-                          ) : (
-                            <input
-                              type={field.input_type || 'text'}
-                              disabled
-                              placeholder={
-                                field.cell
-                                  ? `Contoh isian (${field.cell})`
-                                  : 'Tentukan sel Excel di pengaturan'
-                              }
-                              className="mt-1 w-full rounded-lg border border-brand-300 bg-white px-3 py-2 disabled:opacity-100"
-                            />
-                          )}
-                          <span className="mt-1 block text-xs font-normal text-slate-500">
-                            Field tambahan{field.cell ? ` untuk sel ${field.cell}` : ''}
-                          </span>
-                        </label>
-                      ))}
                       {templateHiddenFields.length > 0 && (
                         <div className="space-y-2 border-t border-slate-200 pt-3">
                           <h4 className="text-sm font-semibold text-slate-800">
@@ -3820,93 +3741,42 @@ function App() {
                   {templateFieldAnalysis.headers.length > 0 && (
                     <div className="space-y-2">
                       <h4 className="text-sm font-semibold text-slate-800">Rincian item</h4>
-                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      <div className="space-y-2">
                         {templateFieldAnalysis.headers.map((header) => (
-                          <div
-                            key={header.key}
-                            className="block space-y-2 text-sm font-medium text-slate-700"
+                          <TemplateFieldCard key={header.key} field={header}
+                            type={header.editable ? (header.input_type || 'text') : header.input_type === 'sequence' ? 'sequence' : ''}
+                            cell={header.prototype_cell || header.cell} options={templateFieldOptions[header.key] ?? header.options}
                           >
-                            <input
-                              value={header.label}
-                              onChange={(event) =>
-                                updateReviewedField(
-                                  'headers',
-                                  header.key,
-                                  'label',
-                                  event.target.value,
-                                )
-                              }
-                              aria-label={`Nama kolom ${header.label}`}
-                              className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                            />
-                            {header.editable && (
-                              <select
-                                value={header.input_type || 'text'}
-                                onChange={(event) =>
-                                  updateReviewedField(
-                                    'headers',
-                                    header.key,
-                                    'input_type',
-                                    event.target.value,
-                                  )
-                                }
-                                aria-label={`Jenis kolom ${header.label}`}
-                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                              >
-                                <option value="text">Teks</option>
-                                <option value="date">Tanggal</option>
-                                <option value="number">Angka</option>
-                                <option value="select">Dropdown</option>
-                              </select>
-                            )}
-                            {header.editable &&
-                            (templateFieldOptions[header.key] ?? header.options)?.length ? (
-                              <select
-                                disabled
-                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
-                              >
-                                <option>
-                                  {(templateFieldOptions[header.key] ?? header.options)[0] ||
-                                    `Contoh (${header.cell})`}
-                                </option>
-                              </select>
-                            ) : (
-                              <input
-                                type={header.editable ? header.input_type || 'text' : 'text'}
-                                disabled
-                                placeholder={
-                                  header.input_type === 'sequence'
-                                    ? 'Nomor otomatis'
-                                    : header.editable
-                                      ? `Contoh isian (${header.cell})`
-                                      : 'Otomatis dari template'
-                                }
-                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-100"
+                            <label className="block text-sm font-medium text-slate-700">
+                              Nama field
+                              <input value={header.label}
+                                onChange={(event) => updateReviewedField('headers', header.key, 'label', event.target.value)}
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                               />
-                            )}
-                            <span className="mt-1 block text-xs font-normal text-slate-500">
-                              Kolom Excel {header.cell}
-                              {!header.editable && header.input_type !== 'sequence'
-                                ? ' · otomatis'
-                                : ''}
-                            </span>
+                            </label>
                             {header.editable && (
-                              <FieldOptionsEditor
-                                label={header.label}
-                                inputType={header.input_type}
+                              <label className="block text-sm font-medium text-slate-700">
+                                Jenis jawaban
+                                <select value={header.input_type || 'text'}
+                                  onChange={(event) => updateReviewedField('headers', header.key, 'input_type', event.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                                >
+                                  <option value="text">Teks</option>
+                                  <option value="date">Tanggal</option>
+                                  <option value="number">Angka</option>
+                                  <option value="select">Dropdown</option>
+                                </select>
+                              </label>
+                            )}
+                            {header.editable && hasAnswerChoices(header.input_type) && (
+                              <FieldOptionsEditor label={header.label} inputType={header.input_type}
                                 options={templateFieldOptions[header.key] ?? header.options}
-                                templates={spreadsheetTemplates}
-                                currentTemplateId={editingTemplateId}
+                                templates={spreadsheetTemplates} currentTemplateId={editingTemplateId}
                                 currentTemplateOptions={templateFieldOptions}
-                                onChange={(options) =>
-                                  setTemplateFieldOptions((current) => ({
-                                    ...current,
-                                    [header.key]: options,
-                                  }))
-                                }
+                                onChange={(options) => setTemplateFieldOptions((current) => ({ ...current, [header.key]: options }))}
                               />
                             )}
-                          </div>
+                          </TemplateFieldCard>
                         ))}
                       </div>
                     </div>
@@ -3920,20 +3790,14 @@ function App() {
                     )}
                 </section>
                 <div>
-                  <h3 className="font-semibold text-slate-900">Field tambahan template</h3>
-                  <p className="text-xs text-slate-500">
-                    Tambahkan isian baru dengan judul, sel Excel tujuan, serta pilihan dropdown
-                    atau kotak pilihan buatan Anda sendiri.
-                  </p>
+                  <h3 className="font-semibold text-slate-900">Isian tambahan</h3>
                 </div>
                 {templateCustomFields.map((field, index) => (
-                  <div
-                    key={field.key}
-                    data-added-key={field.key}
-                    className="grid gap-3 rounded-lg bg-slate-50 p-3"
+                  <TemplateFieldCard key={field.key} field={field} addedKey={field.key}
+                    type={field.input_type || 'text'} cell={field.cell} options={templateFieldOptions[field.key]}
                   >
                     <label className="text-sm font-medium text-slate-700">
-                      Judul isian
+                      Nama field
                       <input
                         required
                         value={field.label}
@@ -3949,42 +3813,7 @@ function App() {
                       />
                     </label>
                     <label className="text-sm font-medium text-slate-700">
-                      Sel Excel
-                      <input
-                        required
-                        value={field.cell}
-                        onChange={(event) =>
-                          setTemplateCustomFields((current) =>
-                            current.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? { ...item, cell: event.target.value.toUpperCase() }
-                                : item,
-                            ),
-                          )
-                        }
-                        placeholder="Contoh: E6"
-                        maxLength={8}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                      />
-                    </label>
-                    {['select', 'checkbox'].includes(field.input_type) && (
-                      <FieldOptionsEditor
-                        label={field.label}
-                        inputType={field.input_type}
-                        options={templateFieldOptions[field.key]}
-                        templates={spreadsheetTemplates}
-                        currentTemplateId={editingTemplateId}
-                        currentTemplateOptions={templateFieldOptions}
-                        onChange={(options) =>
-                          setTemplateFieldOptions((current) => ({
-                            ...current,
-                            [field.key]: options,
-                          }))
-                        }
-                      />
-                    )}
-                    <label className="text-sm font-medium text-slate-700">
-                      Jenis
+                      Jenis jawaban
                       <select
                         value={field.input_type || 'text'}
                         onChange={(event) => {
@@ -4012,6 +3841,44 @@ function App() {
                         <option value="checkbox">Kotak centang</option>
                       </select>
                     </label>
+                    {['select', 'checkbox'].includes(field.input_type) && (
+                      <FieldOptionsEditor
+                        label={field.label}
+                        inputType={field.input_type}
+                        options={templateFieldOptions[field.key]}
+                        templates={spreadsheetTemplates}
+                        currentTemplateId={editingTemplateId}
+                        currentTemplateOptions={templateFieldOptions}
+                        onChange={(options) =>
+                          setTemplateFieldOptions((current) => ({
+                            ...current,
+                            [field.key]: options,
+                          }))
+                        }
+                      />
+                    )}
+                    <details className="template-advanced">
+                      <summary>Pengaturan lanjutan</summary>
+                      <label className="text-sm font-medium text-slate-700">
+                        Alamat sel Excel
+                        <input
+                          required
+                          value={field.cell}
+                          onChange={(event) =>
+                            setTemplateCustomFields((current) =>
+                              current.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? { ...item, cell: event.target.value.toUpperCase() }
+                                  : item,
+                              ),
+                            )
+                          }
+                          placeholder="Contoh: E6"
+                          maxLength={8}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                        />
+                      </label>
+                    </details>
                     <button
                       type="button"
                       onClick={() => {
@@ -4030,7 +3897,7 @@ function App() {
                       <Trash2 size={16} />
                       Hapus isian
                     </button>
-                  </div>
+                  </TemplateFieldCard>
                 ))}
                 <button
                   type="button"
@@ -4059,6 +3926,7 @@ function App() {
               }}
               saving={saving}
               submitLabel="Simpan form template"
+              error={templateAnalysisError}
               disabled={!templateFieldAnalysis}
             />
           </form>

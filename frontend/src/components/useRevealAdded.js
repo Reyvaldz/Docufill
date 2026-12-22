@@ -11,6 +11,9 @@ export function useRevealAdded() {
     pending.current = null
     const row = dialog?.querySelector(`[data-added-key="${CSS.escape(key)}"]`)
     if (!row) return
+    for (let details = row.closest('details'); details; details = details.parentElement.closest('details')) {
+      details.open = true
+    }
 
     const input = [...row.querySelectorAll(inputs)].find((element) => element.getClientRects().length)
     const target = input || row

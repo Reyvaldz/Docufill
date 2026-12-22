@@ -648,6 +648,54 @@ input[type='number']::-webkit-outer-spin-button {
   padding-inline: var(--dialog-padding);
 }
 
+.template-field-card,
+.template-advanced {
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--surface);
+}
+
+.template-field-card > summary,
+.template-advanced > summary {
+  cursor: pointer;
+  padding: .7rem .85rem;
+  color: var(--ink);
+}
+
+.template-field-card > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  list-style: none;
+}
+
+.template-field-card > summary::-webkit-details-marker { display: none; }
+.template-field-card > summary svg { flex: 0 0 auto; transition: transform 160ms ease; }
+.template-field-card[open] > summary svg { transform: rotate(180deg); }
+.template-field-card summary:focus-visible,
+.template-advanced summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.template-field-meta {
+  display: block;
+  margin-top: .2rem;
+  color: var(--muted);
+  font-size: .88rem;
+}
+
+.template-field-body {
+  padding: .85rem;
+  border-top: 1px solid var(--line);
+}
+
+.template-field-card[open] > .template-field-body { animation: workspace-enter 160ms ease-out both; }
+.template-advanced > :not(summary) { margin-inline: .85rem; margin-block-end: .7rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .template-field-card[open] > .template-field-body { animation: none; }
+  .template-field-card > summary svg { transition: none; }
+}
+
 .workspace-added {
   animation: workspace-added 220ms ease-out both;
 }
