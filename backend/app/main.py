@@ -449,6 +449,16 @@ def _apply_review_analysis(analysis: dict, review: dict) -> dict:
     if not isinstance(review, dict):
         raise ValueError('Struktur hasil review template tidak valid.')
     result = json.loads(json.dumps(analysis))
+    target_sheet = review.get('sheet_name', result.get('sheet_name'))
+    if target_sheet != result.get('sheet_name'):
+        selected = next(
+            (sheet for sheet in result.get('sheets', [])
+             if sheet['sheet_name'] == target_sheet and sheet.get('sheet_state', 'visible') == 'visible'),
+            None,
+        )
+        if selected is None:
+            raise ValueError('Pilih worksheet yang memiliki isian template yang dapat digunakan.')
+        result.update(selected)
     for collection_name in ('fields', 'headers'):
         original = {
             field['key']: field

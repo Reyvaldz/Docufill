@@ -2,11 +2,11 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Border, Side
 
 from app.main import _apply_review_analysis
-from app.spreadsheets import analyze_spreadsheet
+from app.spreadsheets import analyze_spreadsheet, generate_spreadsheet
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -21,10 +21,31 @@ class TemplateAnalysisReviewTests(unittest.TestCase):
         for sheet in [hidden, workbook.create_sheet('Form'), workbook.create_sheet('Input')]:
             sheet['A2'] = 'Nama karyawan'
             sheet['A5'], sheet['B5'] = 'Barang', 'Jumlah'
+        workbook['Form']['D3'] = '=Input!B2'
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'lembars.xlsx'
             workbook.save(path)
             result = analyze_spreadsheet(path)
+            input_sheet = next(sheet for sheet in result['sheets'] if sheet['sheet_name'] == 'Input')
+            review = {
+                'sheet_name': 'Input',
+                'fields': input_sheet['fields'],
+                'headers': input_sheet['headers'],
+            }
+            selected = _apply_review_analysis(result, review)
+            self.assertEqual('Input', selected['sheet_name'])
+            with self.assertRaisesRegex(ValueError, 'Pilih worksheet'):
+                _apply_review_analysis(result, {**review, 'sheet_name': 'Form cadangan'})
+            output = Path(directory) / 'hasil.xlsx'
+            field = next(field for field in selected['fields'] if field['label_cell'] == 'A2')
+            generate_spreadsheet(path, output, selected, {field['key']: 'QA worksheet'}, [{}])
+            generated = load_workbook(output)
+            try:
+                self.assertEqual('QA worksheet', generated['Input'][field['input_cell']].value)
+                self.assertIsNone(generated['Form']['B2'].value)
+                self.assertEqual('=Input!B2', generated['Form']['D3'].value)
+            finally:
+                generated.close()
         self.assertEqual('Form', result['sheet_name'])
         self.assertEqual(['Form', 'Input'], [sheet['sheet_name'] for sheet in result['sheets']])
         self.assertEqual(

@@ -6,6 +6,7 @@ from zipfile import ZipFile
 from fastapi import HTTPException, UploadFile
 from lxml import etree
 from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.datavalidation import DataValidation
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -123,6 +124,32 @@ def test_upload_requires_opt_in_then_validates_copy_and_preserves_other_parts(tm
             assert confirmation.value.detail['code'] == 'stale_workbook_links'
             assert db.query(Template).count() == 0
             assert list(templates.iterdir()) == []
+
+            workbook = Workbook()
+            workbook.active.title = 'Form'
+            workbook.active['A2'] = 'Nama'
+            workbook.create_sheet('Data')['A1'] = 'Finance'
+            workbook['Form']['D2'] = '=Data!A1'
+            dropdown = DataValidation(type='list', formula1='"IT,Finance"')
+            workbook['Form'].add_data_validation(dropdown)
+            dropdown.add('B2')
+            normal = BytesIO()
+            workbook.save(normal)
+            normal.seek(0)
+            normal_result = asyncio.run(main.upload_template(
+                UploadFile(normal, filename='normal.xlsx'),
+                'Template normal', category.id, '', '1.0', db,
+            ))
+            assert (templates / normal_result['file_name']).read_bytes() == normal.getvalue()
+
+            active = tmp_path / 'active.xlsx'
+            make_workbook(active, usage='formula')
+            with pytest.raises(HTTPException, match='masih digunakan') as denied:
+                asyncio.run(main.upload_template(
+                    UploadFile(BytesIO(active.read_bytes()), filename=active.name),
+                    'Template aktif', category.id, '', '1.0', db, clean_stale_links=True,
+                ))
+            assert denied.value.status_code == 422
 
             record = asyncio.run(upload(clean_stale_links=True))
             saved = templates / record['file_name']

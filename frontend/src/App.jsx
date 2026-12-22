@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import axios from 'axios'
 import {
   ArrowUpRight,
@@ -454,6 +454,8 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [templateUploadError, setTemplateUploadError] = useState('')
   const [templateCleanupOffer, setTemplateCleanupOffer] = useState(null)
+  const templateUploadRequest = useRef(null)
+  const [worksheetChoice, setWorksheetChoice] = useState(null)
   const [deletingTemplateId, setDeletingTemplateId] = useState(null)
   const [deletingDocumentId, setDeletingDocumentId] = useState(null)
   const [openingDocumentId, setOpeningDocumentId] = useState(null)
@@ -848,7 +850,8 @@ function App() {
     setDialog('new-document')
   }
 
-  const openTemplateFieldEditor = async (template) => {
+  const openTemplateFieldEditor = async (template, chooseWorksheet = false) => {
+    setWorksheetChoice(null)
     setEditingTemplateId(template.id)
     setTemplateCustomFields(template.custom_fields || [])
     setTemplateFieldOptions(template.field_options || {})
@@ -862,6 +865,7 @@ function App() {
       setTemplateCustomFields(data.custom_fields || [])
       setTemplateFieldOptions(data.field_options || template.field_options || {})
       setTemplateHiddenFields(data.hidden_fields || template.hidden_fields || [])
+      if (chooseWorksheet) setWorksheetChoice(data.sheet_name || '')
     } catch (error) {
       console.error('Unable to load template form settings', error)
       setTemplateAnalysisError(
@@ -872,10 +876,20 @@ function App() {
 
   const saveTemplateFields = async (event) => {
     event.preventDefault()
+    if (worksheetChoice !== null) {
+      if (worksheetChoice !== templateFieldAnalysis.sheet_name) {
+        const selected = templateFieldAnalysis.sheets.find((sheet) => sheet.sheet_name === worksheetChoice)
+        if (!selected) return
+        setTemplateFieldAnalysis((current) => ({ ...current, ...selected }))
+      }
+      setWorksheetChoice(null)
+      return
+    }
     setSaving(true)
     try {
       await axios.patch(`${API_URL}/templates/${editingTemplateId}`, {
         review_analysis: {
+          sheet_name: templateFieldAnalysis.sheet_name,
           fields: templateFieldAnalysis.fields.map(({ key, label, input_type, source }) => ({
             key,
             label,
@@ -1331,16 +1345,31 @@ function App() {
     }
   }
 
-  const openTemplateUpload = () => {
-    setReturnToTemplatePicker(false)
+  const resetTemplateUpload = () => {
+    if (templateUploadRequest.current) {
+      templateUploadRequest.current.abort()
+      templateUploadRequest.current = null
+      setSaving(false)
+    }
     setTemplateUploadError('')
     setTemplateCleanupOffer(null)
+  }
+
+  const closeTemplateUpload = () => {
+    resetTemplateUpload()
+    setReturnToTemplatePicker(false)
+    setDialog(null)
+  }
+
+  const openTemplateUpload = (fromPicker = false) => {
+    resetTemplateUpload()
+    setReturnToTemplatePicker(fromPicker === true)
     setDialog('upload-template')
   }
 
   const uploadTemplate = async (event, approvedForm = null) => {
     event.preventDefault()
-    if (saving || (templateCleanupOffer && !approvedForm)) return
+    if (saving || templateUploadRequest.current || (templateCleanupOffer && !approvedForm)) return
     setTemplateUploadError('')
     const formData = approvedForm ?? new FormData(event.currentTarget)
     if (approvedForm) {
@@ -1353,6 +1382,8 @@ function App() {
       setTemplateUploadError('Pilih file template Excel (.xlsx) atau Word (.docx).')
       return
     }
+    const request = new AbortController()
+    templateUploadRequest.current = request
     setSaving(true)
     try {
       if (filename.endsWith('.docx')) {
@@ -1362,7 +1393,8 @@ function App() {
           return
         }
         formData.set('category', category.name)
-        const { data } = await requestWord(API_URL, '/templates', { method: 'post', data: formData })
+        const { data } = await requestWord(API_URL, '/templates', { method: 'post', data: formData, signal: request.signal })
+        if (request.signal.aborted) return
         updateWordCatalog(data)
         if (returnToTemplatePicker) setSelectedCategoryId(uploadedCategoryId)
         else setSelectedTemplateDivisionId('all')
@@ -1370,7 +1402,8 @@ function App() {
         setDialog('map-word-template')
         return
       }
-      const { data } = await axios.post(`${API_URL}/templates`, formData)
+      const { data } = await axios.post(`${API_URL}/templates`, formData, { signal: request.signal })
+      if (request.signal.aborted) return
       setTemplates((current) => [
         data,
         ...current.filter((template) => template.id !== data.id),
@@ -1389,11 +1422,13 @@ function App() {
         refreshFailed = true
         console.error('Template was uploaded, but the dashboard refresh failed', error)
       }
-      if (data.analysis?.version === 2) {
+      if (request.signal.aborted) return
+      const chooseWorksheet = data.analysis?.workbook?.sheets?.length > 1 && Boolean(data.analysis?.sheets?.length)
+      if (chooseWorksheet || data.analysis?.version === 2) {
         if (returnToTemplatePicker && uploadedCategoryId) {
           setSelectedCategoryId(uploadedCategoryId)
         }
-        await openTemplateFieldEditor(data)
+        await openTemplateFieldEditor(data, chooseWorksheet)
       } else {
         setReturnToTemplatePicker(false)
         setDialog(null)
@@ -1404,8 +1439,12 @@ function App() {
           : approvedForm ? 'Salinan template berhasil dibersihkan dan diunggah.' : 'Template berhasil diunggah.',
       )
     } catch (error) {
+      if (request.signal.aborted || templateUploadRequest.current !== request) return
       const detail = error.response?.data?.detail
-      if (error.response?.status === 409 && detail?.code === 'stale_workbook_links') {
+      if (
+        !approvedForm && filename.endsWith('.xlsx') && error.response?.status === 409 &&
+        detail?.code === 'stale_workbook_links' && typeof detail.message === 'string'
+      ) {
         setTemplateCleanupOffer({ formData, message: detail.message })
         return
       }
@@ -1415,7 +1454,10 @@ function App() {
         : 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.'
       setTemplateUploadError(typeof detail === 'string' ? detail : fallback)
     } finally {
-      setSaving(false)
+      if (templateUploadRequest.current === request) {
+        templateUploadRequest.current = null
+        setSaving(false)
+      }
     }
   }
 
@@ -2516,11 +2558,7 @@ function App() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setReturnToTemplatePicker(true)
-                    setTemplateUploadError('')
-                    setDialog('upload-template')
-                  }}
+                  onClick={() => openTemplateUpload(true)}
                   className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
                 >
                   <Plus size={16} />
@@ -3512,11 +3550,7 @@ function App() {
       {dialog === 'upload-template' && (
         <Modal
           title="Tambah template"
-          onClose={() => {
-            setReturnToTemplatePicker(false)
-            setTemplateCleanupOffer(null)
-            setDialog(null)
-          }}
+          onClose={closeTemplateUpload}
         >
           <form onSubmit={uploadTemplate} className="space-y-5">
             {templateUploadError && (
@@ -3554,7 +3588,7 @@ function App() {
                   return
                 }
                 event.currentTarget.querySelector('input[type=file]').files = event.dataTransfer.files
-                setTemplateUploadError('')
+                resetTemplateUpload()
               }}>
               <label className="block text-sm font-semibold text-slate-800">
                 <span className="mb-2 flex items-center gap-2"><UploadCloud size={20} aria-hidden="true" /> File template</span>
@@ -3562,7 +3596,7 @@ function App() {
                   name="file"
                   type="file"
                   accept=".xlsx,.docx"
-                  onChange={() => setTemplateUploadError('')}
+                  onChange={resetTemplateUpload}
                   required
                   className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                 />
@@ -3579,11 +3613,7 @@ function App() {
                 </p>
                 <div className="workspace-modal-actions flex flex-wrap justify-end gap-3">
                   <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
-                    onClick={() => {
-                      setTemplateCleanupOffer(null)
-                      setReturnToTemplatePicker(false)
-                      setDialog(null)
-                    }}>
+                    onClick={closeTemplateUpload}>
                     Batal
                   </button>
                   <button type="button" className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white"
@@ -3593,7 +3623,7 @@ function App() {
                 </div>
               </div>
             ) : (
-              <ModalActions onCancel={() => setDialog(null)} saving={saving} submitLabel="Unggah dan lanjutkan" />
+              <ModalActions onCancel={closeTemplateUpload} saving={saving} submitLabel="Unggah dan lanjutkan" />
             )}
           </form>
         </Modal>
@@ -3617,7 +3647,27 @@ function App() {
             {!templateFieldAnalysis && !templateAnalysisError && (
               <p className="text-sm text-slate-500">Sedang membaca struktur template Excel…</p>
             )}
-            {templateFieldAnalysis && (
+            {templateFieldAnalysis && worksheetChoice !== null && (
+              <section className="space-y-3">
+                <label className="block text-sm font-semibold text-slate-700">
+                  Worksheet untuk pengisian
+                  <select value={worksheetChoice}
+                    onChange={(event) => setWorksheetChoice(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                  >
+                    {templateFieldAnalysis.workbook.sheets.map((sheet) => (
+                      <option key={sheet.name} value={sheet.name}
+                        disabled={sheet.state !== 'visible' || !templateFieldAnalysis.sheets.some((candidate) => candidate.sheet_name === sheet.name)}
+                      >
+                        {sheet.name}{sheet.name === templateFieldAnalysis.sheet_name ? ' (disarankan)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-sm text-slate-600">Pilih lembar yang akan diisi. Isian template diperiksa pada langkah berikutnya.</p>
+              </section>
+            )}
+            {templateFieldAnalysis && worksheetChoice === null && (
               <>
                 {templateFieldAnalysis.diagnostics?.map((message) => (
                   <p key={message} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -3957,7 +4007,7 @@ function App() {
                 }
               }}
               saving={saving}
-              submitLabel="Simpan form template"
+              submitLabel={worksheetChoice === null ? 'Simpan form template' : 'Lanjut periksa isian'}
               error={templateAnalysisError}
               disabled={!templateFieldAnalysis}
             />
