@@ -20,20 +20,19 @@ export default function DocumentTable({
 
   return (
     <>
-      <p className="workspace-table-hint text-xs text-slate-600">Geser tabel untuk melihat kolom tindakan.</p>
       <div className="workspace-table overflow-x-auto" role="region" aria-label="Daftar dokumen" tabIndex={0}>
-        <table className="min-w-full text-left text-sm">
-          <thead>
-            <tr className="border-b border-slate-200 text-slate-500">
+        <table className="w-full text-left text-sm" role="table">
+          <thead role="rowgroup">
+            <tr role="row" className="border-b border-slate-200 text-slate-500">
               <th scope="col">Nama dokumen</th>
               <th scope="col">Divisi</th>
               <th scope="col">Template</th>
               <th scope="col">Tindakan</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {documents.map((item) => (
-              <tr key={item.id} className="border-b border-slate-100 last:border-b-0">
+              <tr key={item.id} role="row" className="border-b border-slate-100 last:border-b-0">
                 <td className="py-3 pr-4 font-medium text-slate-800">
                   {item.name}
                   {item.folder_name && (
@@ -42,14 +41,13 @@ export default function DocumentTable({
                     </span>
                   )}
                 </td>
-                <td className="py-3 pr-4 text-slate-600">{item.category || 'Finance'}</td>
-                <td className="py-3 pr-4 text-slate-600">
+                <td data-label="Divisi" className="py-3 pr-4 text-slate-600">{item.category || 'Finance'}</td>
+                <td data-label="Template" className="py-3 pr-4 text-slate-600">
                   {item.template_name || 'Reimbursement Form'}
                 </td>
                 <td className="py-3">
-                  <div className="space-y-2">
+                  <div className="workspace-document-actions">
                     {item.folder_name && (
-                      <div className="flex items-center gap-2 text-sm">
                         <button
                           type="button"
                           disabled={openingDocumentId === item.id}
@@ -59,10 +57,9 @@ export default function DocumentTable({
                           <Eye size={14} />
                           Lihat folder
                         </button>
-                      </div>
                     )}
                     {item.file_path?.toLowerCase().endsWith('.xlsx') && (
-                      <div className="flex flex-wrap items-center gap-3 text-sm">
+                      <>
                         <button
                           type="button"
                           disabled={openingDocumentId === item.id}
@@ -79,7 +76,7 @@ export default function DocumentTable({
                           className="inline-flex items-center gap-1.5 text-slate-700 disabled:opacity-50"
                         >
                           <CopyIcon size={14} />
-                          Copy
+                          Salin
                         </button>
                         <button
                           type="button"
@@ -88,9 +85,9 @@ export default function DocumentTable({
                           className="inline-flex items-center gap-1.5 text-red-700 disabled:opacity-50"
                         >
                           <Trash2 size={14} />
-                          {deletingDocumentId === item.id ? 'Deleting…' : 'Delete'}
+                          {deletingDocumentId === item.id ? 'Menghapus…' : 'Hapus'}
                         </button>
-                      </div>
+                      </>
                     )}
                     {!item.file_path?.toLowerCase().endsWith('.xlsx') && (
                       <button
@@ -100,7 +97,7 @@ export default function DocumentTable({
                         className="inline-flex items-center gap-1.5 text-sm text-red-700 disabled:opacity-50"
                       >
                         <Trash2 size={14} />
-                        {deletingDocumentId === item.id ? 'Deleting…' : 'Delete'}
+                        {deletingDocumentId === item.id ? 'Menghapus…' : 'Hapus'}
                       </button>
                     )}
                   </div>

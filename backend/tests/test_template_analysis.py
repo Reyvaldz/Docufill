@@ -13,6 +13,25 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class TemplateAnalysisReviewTests(unittest.TestCase):
+    def test_workbook_keeps_other_form_candidate_and_ignores_hidden_form(self):
+        workbook = Workbook()
+        workbook.active.title = 'Panduan'
+        hidden = workbook.create_sheet('Form cadangan')
+        hidden.sheet_state = 'hidden'
+        for sheet in [hidden, workbook.create_sheet('Form'), workbook.create_sheet('Input')]:
+            sheet['A2'] = 'Nama karyawan'
+            sheet['A5'], sheet['B5'] = 'Barang', 'Jumlah'
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'lembars.xlsx'
+            workbook.save(path)
+            result = analyze_spreadsheet(path)
+        self.assertEqual('Form', result['sheet_name'])
+        self.assertEqual(['Form', 'Input'], [sheet['sheet_name'] for sheet in result['sheets']])
+        self.assertEqual(
+            [('Panduan', 'visible'), ('Form cadangan', 'hidden'), ('Form', 'visible'), ('Input', 'visible')],
+            [(sheet['name'], sheet['state']) for sheet in result['workbook']['sheets']],
+        )
+
     def test_structured_label_slots_skip_hidden_rows_and_flag_ambiguous_targets(self):
         workbook = Workbook()
         sheet = workbook.active

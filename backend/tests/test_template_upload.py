@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 from openpyxl import Workbook
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 from sqlalchemy import create_engine
@@ -20,6 +20,43 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class TemplateUploadTests(unittest.TestCase):
+    def test_duplicate_names_keep_each_workbook_and_invalid_upload_leaves_no_file(self):
+        engine = create_engine('sqlite://')
+        Base.metadata.create_all(bind=engine)
+        try:
+            with sessionmaker(bind=engine)() as db, tempfile.TemporaryDirectory() as directory:
+                category = Category(name='Upload isolation')
+                db.add(category)
+                db.commit()
+                with patch.object(main, 'TEMPLATE_DIR', Path(directory)):
+                    results = []
+                    for value in ['Pertama', 'Kedua']:
+                        workbook = Workbook()
+                        workbook.active['A1'] = value
+                        source = BytesIO()
+                        workbook.save(source)
+                        source.seek(0)
+                        result = asyncio.run(main.upload_template(
+                            file=UploadFile(filename='sama.xlsx', file=source),
+                            name=value, category_id=category.id, db=db,
+                            description='', version='1.0',
+                        ))
+                        results.append((result['file_name'], source.getvalue()))
+
+                    with self.assertRaises(HTTPException) as error:
+                        asyncio.run(main.upload_template(
+                            file=UploadFile(filename='salah.docx', file=BytesIO(b'plain text')),
+                            name='Rusak', category_id=category.id, db=db,
+                            description='', version='1.0',
+                        ))
+                    self.assertEqual(422, error.exception.status_code)
+                    self.assertEqual(2, len(list(Path(directory).iterdir())))
+                    self.assertNotEqual(results[0][0], results[1][0])
+                    for filename, content in results:
+                        self.assertEqual(content, (Path(directory) / filename).read_bytes())
+        finally:
+            engine.dispose()
+
     def test_uploaded_array_formula_is_saved_as_json_safe_analysis(self):
         engine = create_engine('sqlite://')
         Base.metadata.create_all(bind=engine)

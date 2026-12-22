@@ -3,6 +3,7 @@ from __future__ import annotations
 import shutil
 import logging
 import json
+import os
 import re
 import tempfile
 import uuid
@@ -18,6 +19,7 @@ from docx import Document as DocxDocument
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
+from lxml import etree
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import func, inspect, text
@@ -176,6 +178,59 @@ def list_templates(db: Session = Depends(get_db)) -> list[dict]:
     ]
 
 
+class InvalidOfficeUpload(ValueError):
+    pass
+
+
+def _validate_office_upload(path: Path) -> None:
+    office_parts = {
+        '.xlsx': ('xl/workbook.xml', 'spreadsheetml.sheet.main'),
+        '.docx': ('word/document.xml', 'wordprocessingml.document.main'),
+    }
+    part, kind = office_parts[path.suffix]
+    expected_type = f'application/vnd.openxmlformats-officedocument.{kind}+xml'
+    with ZipFile(path) as package:
+        entries = package.infolist()
+        if len(entries) > 1500 or sum(entry.file_size for entry in entries) > 64 * 1024**2:
+            raise InvalidOfficeUpload('Isi arsip Office melebihi batas pemrosesan.')
+        seen = set()
+        for entry in entries:
+            name = entry.filename.rstrip('/').casefold()
+            if (
+                name in seen
+                or any(segment in {'', '.', '..'} for segment in name.split('/'))
+                or re.search(r'[\\:\x00-\x1f]', name)
+                or entry.flag_bits & 1
+                or entry.file_size > 24 * 1024**2
+            ):
+                raise InvalidOfficeUpload('Arsip Office memiliki bagian yang tidak dapat diproses.')
+            seen.add(name)
+            if re.search(r'(?:^|/)(?:activex|embeddings|externallinks)(?:/|$)|vbaproject|^xl/connections\.xml$', name):
+                raise InvalidOfficeUpload('Hapus makro, objek tertanam, atau koneksi workbook eksternal.')
+            if name.endswith(('.xml', '.rels', '.vml')):
+                tail = b''
+                with package.open(entry) as xml_file:
+                    while chunk := xml_file.read(64 * 1024):
+                        text = tail + chunk.replace(b'\x00', b'').upper()
+                        if b'<!DOCTYPE' in text or b'<!ENTITY' in text:
+                            raise InvalidOfficeUpload('Deklarasi XML ini tidak didukung.')
+                        tail = text[-16:]
+        if not {part, '[Content_Types].xml', '_rels/.rels'} <= set(package.namelist()):
+            raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.')
+        try:
+            types = etree.fromstring(
+                package.read('[Content_Types].xml'),
+                etree.XMLParser(resolve_entities=False, no_network=True),
+            )
+        except etree.XMLSyntaxError as error:
+            raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.') from error
+        if not any(
+            entry.get('PartName') == f'/{part}' and entry.get('ContentType') == expected_type
+            for entry in types
+        ):
+            raise InvalidOfficeUpload('Struktur file tidak sesuai dengan format Office.')
+
+
 @app.post('/api/templates')
 async def upload_template(
     file: UploadFile = File(...),
@@ -210,12 +265,18 @@ async def upload_template(
     try:
         with temporary_path.open('wb') as buffer:
             shutil.copyfileobj(file.file, buffer)
+        _validate_office_upload(temporary_path)
         if Path(safe_name).suffix.lower() == '.xlsx':
             analysis = analyze_spreadsheet(temporary_path)
         analysis_json = json.dumps(analysis, ensure_ascii=False, allow_nan=False)
-        temporary_path.replace(target_path)
+        try:
+            os.link(temporary_path, target_path)
+        except FileExistsError:
+            target_path = TEMPLATE_DIR / f'{uuid.uuid4().hex}{temporary_path.suffix}'
+            os.link(temporary_path, target_path)
     except (OSError, ValueError, InvalidFileException, BadZipFile) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+        detail = str(error) if isinstance(error, InvalidOfficeUpload) else 'File template tidak dapat dibaca.'
+        raise HTTPException(status_code=422, detail=detail) from error
     finally:
         if temporary_path.exists():
             temporary_path.unlink()
@@ -226,11 +287,16 @@ async def upload_template(
         description=description,
         status='active',
         version=version,
-        file_name=safe_name,
+        file_name=target_path.name,
         analysis_json=analysis_json,
     )
     db.add(template)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        target_path.unlink(missing_ok=True)
+        raise
     db.refresh(template)
 
     return {
@@ -339,7 +405,11 @@ def update_template_fields(template_id: int, payload: dict, db: Session = Depend
         raise HTTPException(status_code=415, detail='Pengaturan form hanya tersedia untuk template .xlsx.')
 
     custom_fields = payload.get('custom_fields')
-    if not isinstance(custom_fields, list) or len(custom_fields) > 40:
+    if (
+        not isinstance(custom_fields, list)
+        or len(custom_fields) > 40
+        or any(not isinstance(field, dict) for field in custom_fields)
+    ):
         raise HTTPException(status_code=422, detail='Daftar informasi tambahan tidak valid (maksimal 40).')
     field_options = payload.get(
         'field_options',
@@ -1489,8 +1559,11 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
 
 @app.get('/api/files/{filename}')
 def get_generated_file(filename: str, db: Session = Depends(get_db)) -> FileResponse:
-    file_path = GENERATED_DIR / filename
-    if not file_path.exists():
+    if Path(filename).name != filename or re.search(r'[/\\:\x00-\x1f]', filename):
+        raise HTTPException(status_code=404, detail='File not found')
+    root = GENERATED_DIR.resolve()
+    file_path = (root / filename).resolve()
+    if file_path.parent != root or not file_path.is_file():
         raise HTTPException(status_code=404, detail='File not found')
     document = (
         db.query(DocumentRecord)
@@ -1498,4 +1571,7 @@ def get_generated_file(filename: str, db: Session = Depends(get_db)) -> FileResp
         .first()
     )
     download_name = f'{document.name}{file_path.suffix}' if document else filename
-    return FileResponse(path=file_path, filename=download_name)
+    return FileResponse(path=file_path, filename=download_name, headers={
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+    })

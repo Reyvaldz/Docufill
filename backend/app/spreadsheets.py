@@ -153,6 +153,7 @@ def analyze_spreadsheet(
         primary = max(
             candidates,
             key=lambda item: (
+                _is_form_worksheet(item['sheet_name']),
                 len(item['fields']) * 100 + len(item['headers']),
                 item['sheet_name'] == workbook.active.title,
             ),
@@ -182,19 +183,24 @@ def analyze_spreadsheet(
 
 
 def _form_analysis_targets(workbook) -> list[tuple[Worksheet, int, int]]:
+    visible_sheets = [sheet for sheet in workbook.worksheets if sheet.sheet_state == 'visible']
     form_sheets = [
         worksheet
-        for worksheet in workbook.worksheets
+        for worksheet in visible_sheets
         if _is_form_worksheet(worksheet.title)
+    ]
+    alternate_forms = [
+        worksheet for worksheet in visible_sheets
+        if _normalized_section_title(worksheet.title) in {'input', 'pengajuan'}
     ]
     sections = [
         (worksheet, start, end)
-        for worksheet in workbook.worksheets
+        for worksheet in visible_sheets
         for start, end in _form_section_ranges(worksheet)
     ]
-    if form_sheets:
+    if form_sheets or (alternate_forms and not sections):
         targets = []
-        for worksheet in form_sheets:
+        for worksheet in [*form_sheets, *alternate_forms]:
             form_sections = _form_section_ranges(worksheet)
             targets.extend(
                 (worksheet, start, end)
@@ -205,9 +211,8 @@ def _form_analysis_targets(workbook) -> list[tuple[Worksheet, int, int]]:
         return sections
     return [
         (worksheet, 1, worksheet.max_row)
-        for worksheet in workbook.worksheets
-        if worksheet.sheet_state == 'visible'
-        and not _is_other_section_title(worksheet.title)
+        for worksheet in visible_sheets
+        if not _is_other_section_title(worksheet.title)
     ]
 
 

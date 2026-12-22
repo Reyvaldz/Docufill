@@ -527,33 +527,57 @@ input[type='number']::-webkit-outer-spin-button {
   background: var(--surface-subtle);
 }
 
-.workspace-table table {
-  min-width: 35rem;
+.workspace-table {
+  container-type: inline-size;
 }
 
 .workspace-table th {
   white-space: nowrap;
 }
 
-.workspace-table-hint {
-  display: none;
-  margin-bottom: .5rem;
-}
-
-@media (max-width: 630px) {
-  .workspace-table-hint { display: block; }
-}
-
-.workspace-table td:first-child {
-  min-width: 10rem;
-  max-width: 28rem;
+.workspace-table td {
   overflow-wrap: anywhere;
+}
+
+.workspace-document-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .5rem;
+}
+
+@container (min-width: 51rem) {
+  .workspace-table td:last-child { width: 1%; }
+  .workspace-document-actions { flex-wrap: nowrap; }
+}
+
+@container (max-width: 36rem) {
+  .workspace-table table,
+  .workspace-table tbody { display: block; }
+  .workspace-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .workspace-table tbody tr {
+    display: grid;
+    gap: .5rem;
+    padding: .85rem;
+  }
+  .workspace-table tbody td { display: block; padding: 0; }
+  .workspace-table td[data-label]::before {
+    content: attr(data-label) ' · ';
+    font-weight: 600;
+  }
 }
 
 .workspace-table td button {
   min-height: 2.25rem;
   border-radius: .45rem;
   padding-inline: .45rem;
+  white-space: nowrap;
 }
 
 .workspace td button:hover:not(:disabled) {

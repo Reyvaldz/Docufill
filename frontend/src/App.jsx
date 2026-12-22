@@ -1029,7 +1029,11 @@ function App() {
       ]),
     ]
     const csv = rows
-      .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
+      .map((row) => row.map((value) => {
+        const text = String(value)
+        const escaped = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/u.test(text) ? "'" + text : text
+        return `"${escaped.replaceAll('"', '""')}"`
+      }).join(','))
       .join('\r\n')
     const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
@@ -1899,7 +1903,7 @@ function App() {
                   </div>
                 ))}
               </section>
-              <section className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+              <section className="grid min-w-0 gap-6">
                 <div className="card">
                   <div className="mb-4 flex items-center justify-between gap-3">
                     <div>
@@ -1918,27 +1922,15 @@ function App() {
                       Lihat semua
                     </button>
                   </div>
-                  {dashboard.latest_documents?.length ? (
-                    <ul className="divide-y divide-slate-100">
-                      {dashboard.latest_documents.map((item) => (
-                        <li key={item.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-                          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                            <FileText size={17} />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-slate-800">{item.name}</p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              {item.template_name || item.category || 'Dokumen'} · {formatDate(item.created_at)}
-                            </p>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="py-5 text-sm text-slate-500">
-                      Riwayat dokumen yang dibuat akan muncul di sini.
-                    </p>
-                  )}
+                  <DocumentTable
+                    documents={dashboard.latest_documents || []}
+                    onDelete={deleteDocument}
+                    onEdit={(item) => openStoredDocument(item, 'edit')}
+                    onCopy={(item) => openStoredDocument(item, 'copy')}
+                    onPreviewFolder={openFolderReview}
+                    deletingDocumentId={deletingDocumentId}
+                    openingDocumentId={openingDocumentId}
+                  />
                 </div>
 
                 <div className="card">
@@ -3110,9 +3102,11 @@ function App() {
           }
           onClose={() => setDialog(null)}
           wide
+          fixedActions
         >
           {folderWorkflowStep === 'review' ? (
-            <div className="space-y-5">
+            <div className="workspace-fixed-form">
+              <div className="workspace-dialog-scroll space-y-5">
               <div className="rounded-xl bg-brand-50 p-4">
                 <p className="text-sm text-slate-600">
                   {folderPreview.folder_name ? 'Folder' : 'Dokumen'}
@@ -3206,7 +3200,7 @@ function App() {
                               className="h-48 w-full bg-slate-100 object-contain"
                             />
                           </a>
-                          <figcaption className="truncate px-3 py-2 text-xs text-slate-600">
+                          <figcaption className="break-words px-3 py-2 text-xs text-slate-600">
                             {photo.name}
                           </figcaption>
                         </figure>
@@ -3225,6 +3219,7 @@ function App() {
                   {folderWorkflowError}
                 </p>
               )}
+              </div>
               <div className="workspace-modal-actions flex flex-wrap justify-between gap-3">
                 <button
                   type="button"
@@ -3243,7 +3238,8 @@ function App() {
               </div>
             </div>
           ) : (
-            <form onSubmit={openFolderEmailDraft} className="space-y-4">
+            <form onSubmit={openFolderEmailDraft} className="workspace-fixed-form">
+              <div className="workspace-dialog-scroll space-y-4">
               <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
                 Klik <strong>Unduh dan buka Gmail</strong> untuk mengunduh
                 {folderPreview.folder_name ? ' ZIP berisi Excel dan foto' : ' file Excel'}
@@ -3343,7 +3339,8 @@ function App() {
                   placeholder="Tulis pesan email di sini…"
                 />
               </label>
-              <div className="flex flex-wrap justify-between gap-3 border-t border-slate-200 pt-4">
+              </div>
+              <div className="workspace-modal-actions flex flex-wrap justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setFolderWorkflowStep('review')}
@@ -3617,7 +3614,9 @@ function App() {
                         >
                           <strong>{sheet.name}</strong>
                           <span className="ml-2 text-xs text-slate-500">
-                            {sheet.state === 'hidden' ? 'Tersembunyi' : 'Terlihat'}
+                            {sheet.state !== 'visible' ? 'Tersembunyi'
+                              : sheet.name === templateFieldAnalysis.sheet_name ? 'Dipakai untuk pengisian'
+                              : sheetAnalyses.length ? 'Kandidat formulir' : 'Lembar pendukung'}
                           </span>
                           <p className="text-xs text-slate-600">
                             {sheetAnalyses.reduce(
