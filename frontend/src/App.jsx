@@ -3618,21 +3618,27 @@ function App() {
             )}
             {templateFieldAnalysis && worksheetChoice !== null && (
               <section className="space-y-3">
-                <label className="block text-sm font-semibold text-slate-700">
+                <p id="worksheet-picker-label" className="text-sm font-semibold text-slate-800">
                   Worksheet untuk pengisian
-                  <select value={worksheetChoice}
-                    onChange={(event) => setWorksheetChoice(event.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                  >
-                    {templateFieldAnalysis.workbook.sheets.map((sheet) => (
-                      <option key={sheet.name} value={sheet.name}
+                </p>
+                <div role="group" aria-labelledby="worksheet-picker-label" className="worksheet-tabs">
+                  {templateFieldAnalysis.workbook.sheets.map((sheet) => (
+                      <button
+                        key={sheet.name}
+                        type="button"
+                        className="worksheet-tab"
+                        aria-pressed={worksheetChoice === sheet.name}
+                        onClick={() => setWorksheetChoice(sheet.name)}
                         disabled={sheet.state !== 'visible' || !templateFieldAnalysis.sheets.some((candidate) => candidate.sheet_name === sheet.name)}
                       >
-                        {sheet.name}{sheet.name === templateFieldAnalysis.sheet_name ? ' (disarankan)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                        <FileText size={16} aria-hidden="true" />
+                        <span>{sheet.name}</span>
+                        {sheet.name === templateFieldAnalysis.sheet_name && (
+                          <span className="worksheet-badge">Disarankan</span>
+                        )}
+                      </button>
+                  ))}
+                </div>
                 <p className="text-sm text-slate-600">Pilih lembar yang akan diisi. Isian template diperiksa pada langkah berikutnya.</p>
               </section>
             )}

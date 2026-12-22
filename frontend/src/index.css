@@ -679,6 +679,58 @@ input[type='number']::-webkit-outer-spin-button {
   background: var(--surface);
 }
 
+.worksheet-tabs {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+  overflow-x: auto;
+  padding: .25rem;
+}
+
+.worksheet-tab {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .45rem;
+  height: 2.75rem;
+  padding: 0 .75rem;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: .875rem;
+  line-height: 1.2;
+}
+
+.worksheet-tab:enabled:hover,
+.worksheet-tab[aria-pressed='true'] {
+  border-color: var(--focus);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.worksheet-tab:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.worksheet-badge {
+  border-radius: 999px;
+  padding: .15rem .4rem;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: .6875rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.worksheet-tab[aria-pressed='true'] .worksheet-badge {
+  background: var(--surface);
+}
+
 .template-field-card > summary,
 .template-advanced > summary {
   cursor: pointer;
